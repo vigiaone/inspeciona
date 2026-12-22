@@ -298,8 +298,6 @@ func (s *server) apiFinish(w http.ResponseWriter, r *http.Request) {
 		api.Error(w, http.StatusNotFound, api.CodeNotFound, "no such collection")
 	case errors.Is(err, errState):
 		api.Error(w, http.StatusConflict, "not_open", "the collection was given up; begin another")
-	case errors.Is(err, errTooBig):
-		api.Error(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("a collection is limited to %d bytes", maxCollection))
 	case errors.Is(err, errParts):
 		api.Error(w, http.StatusConflict, "parts_missing", "not every part from 1 to parts was received")
 	case err != nil:

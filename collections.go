@@ -145,15 +145,32 @@ func (s *store) interrupt(ctx context.Context, tx *sql.Tx, cond string, arg any)
 
 // addPart keeps a part of an open collection; the same part sent again replaces itself.
 func (s *store) addPart(ctx context.Context, id int64, part int, body []byte) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // #nosec G104 -- after Commit it is a no-op
+	if err := s.lockOpen(ctx, tx, id); err != nil {
+		return err
+	}
 	var sum int
-	if err := s.db.QueryRowContext(ctx, s.q(`SELECT COALESCE(SUM(size), 0) FROM parts WHERE collection_id = ? AND part <> ?`), id, part).Scan(&sum); err != nil {
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT COALESCE(SUM(size), 0) FROM parts WHERE collection_id = ? AND part <> ?`), id, part).Scan(&sum); err != nil {
 		return err
 	}
 	if sum+len(body) > maxCollection {
 		return errTooBig
 	}
-	res, err := s.db.ExecContext(ctx, s.q(`INSERT INTO parts (collection_id, part, size, body) SELECT id, ?, ?, ? FROM collections WHERE id = ? AND state = 'receiving'
-  ON CONFLICT (collection_id, part) DO UPDATE SET size = excluded.size, body = excluded.body`), part, len(body), string(body), id)
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO parts (collection_id, part, size, body) VALUES (?, ?, ?, ?)
+  ON CONFLICT (collection_id, part) DO UPDATE SET size = excluded.size, body = excluded.body`), id, part, len(body), string(body)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// lockOpen holds an open collection's row until the transaction ends (errState when it is not
+// open), so parts sent at the same time, and the finish, are counted one after the other.
+func (s *store) lockOpen(ctx context.Context, tx *sql.Tx, id int64) error {
+	res, err := tx.ExecContext(ctx, s.q(`UPDATE collections SET state = state WHERE id = ? AND state = 'receiving'`), id)
 	if err != nil {
 		return err
 	}
@@ -165,6 +182,33 @@ func (s *store) addPart(ctx context.Context, id int64, part int, body []byte) er
 	return nil
 }
 
+// closeOpen checks that every part is there and marks the collection queued.
+func (s *store) closeOpen(ctx context.Context, id int64, f wire.Finish) error {
+	src, err := json.Marshal(f.Sources)
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // #nosec G104 -- after Commit it is a no-op
+	if err := s.lockOpen(ctx, tx, id); err != nil {
+		return err
+	}
+	var n, top int
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT COUNT(*), COALESCE(MAX(part), 0) FROM parts WHERE collection_id = ?`), id).Scan(&n, &top); err != nil {
+		return err
+	}
+	if n != f.Parts || top != f.Parts {
+		return errParts
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE collections SET state = 'queued', parts = ?, sources = ? WHERE id = ?`), f.Parts, string(src), id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // finishCollection closes it and queues it for the worker. Asked again, it queues again if
 // needed and changes nothing else.
 func (s *store) finishCollection(ctx context.Context, id int64, f wire.Finish, now time.Time) error {
@@ -174,21 +218,7 @@ func (s *store) finishCollection(ctx context.Context, id int64, f wire.Finish, n
 	}
 	switch c.State {
 	case colReceiving:
-		var n, top, size int
-		if err := s.db.QueryRowContext(ctx, s.q(`SELECT COUNT(*), COALESCE(MAX(part), 0), COALESCE(SUM(size), 0) FROM parts WHERE collection_id = ?`), id).Scan(&n, &top, &size); err != nil {
-			return err
-		}
-		if size > maxCollection { // parts sent at the same time can pass addPart's check together
-			return errTooBig
-		}
-		if n != f.Parts || top != f.Parts {
-			return errParts
-		}
-		src, err := json.Marshal(f.Sources)
-		if err != nil {
-			return err
-		}
-		if _, err := s.db.ExecContext(ctx, s.q(`UPDATE collections SET state = 'queued', parts = ?, sources = ? WHERE id = ? AND state = 'receiving'`), f.Parts, string(src), id); err != nil {
+		if err := s.closeOpen(ctx, id, f); err != nil {
 			return err
 		}
 	case colQueued:

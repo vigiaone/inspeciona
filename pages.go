@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"gitlab.gutocarvalho.net/open/base/goweb/auth"
 	"gitlab.gutocarvalho.net/open/base/goweb/jobs"
 	"gitlab.gutocarvalho.net/open/vigia/inspeciona/internal/wire"
 )
@@ -146,6 +147,10 @@ func (s *server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(w, r)
 	if p.Account == "" {
 		s.render(w, http.StatusOK, "index.html", p)
+		return
+	}
+	if u, ok := s.auth.User(r); !ok || u.Level < auth.Viewer { // "/" is open to all, so it asks here
+		s.renderError(w, r, http.StatusForbidden)
 		return
 	}
 	p.Nav = "summary"

@@ -3,6 +3,11 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.1.1 — 2026-12-22
+
+- The size limit of a collection holds when its parts arrive at the same time.
+- The summary asks for the viewer level itself, like the other pages.
+
 ## 0.1.0 — 2026-12-22
 
 First version.

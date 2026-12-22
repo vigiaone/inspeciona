@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net/url"
 	"slices"
@@ -400,5 +401,32 @@ func TestExceptRetiredCluster(t *testing.T) {
 	var cluster string
 	if err := f.st.db.QueryRow(`SELECT cluster FROM exceptions`).Scan(&cluster); err != nil || cluster != "retired" {
 		t.Errorf("the exception is for %q (%v)", cluster, err)
+	}
+}
+
+// TestPartsAtTheSameTime: parts sent together are counted one after the other, so they can't
+// pass the limit side by side.
+func TestPartsAtTheSameTime(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	c, err := f.st.beginCollection(t.Context(), wire.Begin{Cluster: "gcn", StartedAt: f.s.now()}, "token:t", f.s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(strings.Repeat("x", maxCollection/4))
+	errs := make(chan error)
+	for part := range 8 {
+		go func() { errs <- f.st.addPart(context.Background(), c.ID, part+1, body) }()
+	}
+	kept := 0
+	for range 8 {
+		switch err := <-errs; {
+		case err == nil:
+			kept++
+		case !errors.Is(err, errTooBig):
+			t.Error(err)
+		}
+	}
+	if kept != 4 {
+		t.Errorf("%d parts of a quarter each were kept, want 4", kept)
 	}
 }
