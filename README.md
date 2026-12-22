@@ -110,7 +110,26 @@ Point your reverse proxy at `127.0.0.1:8080`, open `base_url` and sign in.
 This is for running the panel itself there; the collector is [below](#the-collector).
 [`deploy/k8s.yaml`](deploy/k8s.yaml) has the panel and the worker with their probes: `startupProbe`
 and `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`. Its first lines list the ConfigMap
-and the Secrets it expects. One replica of the panel, while the accounts and tokens are files in `/data`.
+and the Secrets it expects. Two replicas of the panel, with the accounts in the database (below), and one worker.
+
+### Several replicas
+
+The panel can run more than once when nothing it needs is in `/data`. Give it a PostgreSQL role
+of its own, so the worker cannot touch the accounts, and set `INSPECIONA_AUTH_DB` in the panel's
+environment only:
+
+```sql
+CREATE ROLE inspeciona_auth LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE inspeciona TO inspeciona_auth;
+\c inspeciona
+CREATE SCHEMA auth AUTHORIZATION inspeciona_auth;
+ALTER ROLE inspeciona_auth SET search_path = auth;
+```
+
+`INSPECIONA_AUTH_DB=postgres://inspeciona_auth:...@postgres:5432/inspeciona?sslmode=disable`. At the first start,
+with `/data` still mounted, inspeciona takes in the accounts, tokens and ended sessions it finds there;
+from then on it uses only the database. The files stay as they were: going back to them brings
+back an account disabled or a token revoked since. The worker stays at one.
 
 ### Upgrading
 
@@ -176,7 +195,8 @@ database) and the look from [open/base/ui](https://gitlab.gutocarvalho.net/open/
 **Where data lives.** The database holds the collections, the findings, the images, the
 exceptions, the worker's schedule and queue, and the last good copy of the config file. The data directory (`/data`) holds the local
 accounts (`users.json`), the API tokens (`tokens.json`, hashed) and the sessions ended by
-sign-out (`sessions.json`). Why the config is one file: [decision 0002](docs/decisions/0002-yaml-first-config.md); why the environment holds only secrets: [0003](docs/decisions/0003-env-only-secrets.md); the names of the files and folders: [0004](docs/decisions/0004-names-and-files.md). What is over is deleted after `retention_days`.
+sign-out (`sessions.json`). With `INSPECIONA_AUTH_DB` they are in the
+database instead. Why the config is one file: [decision 0002](docs/decisions/0002-yaml-first-config.md); why the environment holds only secrets: [0003](docs/decisions/0003-env-only-secrets.md); the names of the files and folders: [0004](docs/decisions/0004-names-and-files.md). What is over is deleted after `retention_days`.
 
 **Reporting to vigia** (optional, off by default): with `vigia_central` in the config file the
 worker sends what the app collects to the family's central platform, outbound only (its token,

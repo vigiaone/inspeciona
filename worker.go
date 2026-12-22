@@ -55,6 +55,10 @@ func runWorker(args []string, errw io.Writer) int {
 		fmt.Fprintln(errw, err)
 		return 2
 	}
+	if e.authDB != "" { // the worker talks to the outside: it must not be able to write an account
+		fmt.Fprintf(errw, "%s_AUTH_DB is the panel's: remove it from the worker's environment\n", envPrefix)
+		return 2
+	}
 	st, err := openStore(e.db)
 	if err != nil {
 		fmt.Fprintln(errw, err)

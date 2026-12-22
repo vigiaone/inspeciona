@@ -7,6 +7,8 @@
 #   Secret    inspeciona-panel     INSPECIONA_SECRET, INSPECIONA_AUTH_KEY and what the panel's *_env keys name
 #   Secret    inspeciona-worker    the worker's own secrets; may be empty (worker.env.example)
 #   Secret    inspeciona-db        INSPECIONA_DB, the postgres:// DSN (not SQLite: two pods share it)
+#   Secret    inspeciona-auth-db   INSPECIONA_AUTH_DB, the DSN of the role inspeciona_auth: the panel's alone, never the
+#                             worker's (docs/decisions/0007; README > Several replicas)
 #   Secret    regcred         only when the registry asks for a login
 #
 # The three probes (goweb decision 0020):
@@ -20,10 +22,12 @@ metadata:
   name: inspeciona
   labels: { app: inspeciona }
 spec:
-  # One: the local accounts, API tokens and revoked sessions are files in /data. More replicas
-  # only when they are in the database; then RollingUpdate, and a PodDisruptionBudget.
-  replicas: 1
-  strategy: { type: Recreate } # two pods never write /data at once
+  # Nothing of the panel is on disk: accounts, tokens and sessions are in INSPECIONA_AUTH_DB. Without it
+  # they are files: then 1 replica, Recreate, and a volume at /data (INSPECIONA_DATA_DIR=/data).
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } # the new pod answers before an old one goes
   revisionHistoryLimit: 3
   selector:
     matchLabels: { app: inspeciona }
@@ -37,19 +41,23 @@ spec:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
-        fsGroup: 65532
         seccompProfile: { type: RuntimeDefault }
       imagePullSecrets:
       - name: regcred
+      topologySpreadConstraints: # not both on one node, when there is a choice
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector: { matchLabels: { app: inspeciona } }
       containers:
       - name: inspeciona
         image: registry.gutocarvalho.net/images/inspeciona:X.Y.Z-BUILD
         env:
         - { name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml }
-        - { name: INSPECIONA_DATA_DIR, value: /data }
         envFrom:
         - secretRef: { name: inspeciona-panel }
         - secretRef: { name: inspeciona-db }
+        - secretRef: { name: inspeciona-auth-db }
         ports:
         - { name: http, containerPort: 8080 }
         startupProbe:
@@ -76,13 +84,10 @@ spec:
           capabilities: { drop: [ALL] }
         volumeMounts:
         - { name: config, mountPath: /config, readOnly: true } # the folder, not subPath: the app sees a changed file
-        - { name: data, mountPath: /data }
         - { name: tmp, mountPath: /tmp }
       volumes:
       - name: config
         configMap: { name: inspeciona-config }
-      - name: data
-        persistentVolumeClaim: { claimName: inspeciona-data }
       - name: tmp
         emptyDir: { sizeLimit: 16Mi }
 ---
@@ -136,13 +141,13 @@ spec:
       - name: tmp
         emptyDir: { sizeLimit: 16Mi }
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-metadata: { name: inspeciona-data }
+# a node being drained takes one panel at a time
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: inspeciona }
 spec:
-  accessModes: [ReadWriteOnce]
-  resources:
-    requests: { storage: 100Mi }
+  minAvailable: 1
+  selector: { matchLabels: { app: inspeciona } }
 ---
 apiVersion: v1
 kind: Service

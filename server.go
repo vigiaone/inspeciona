@@ -34,17 +34,22 @@ type server struct {
 	now    func() time.Time
 }
 
-// apiTokens is the API's token file in the data directory (goweb decision 0008).
+// apiTokens is the API's tokens (goweb decision 0008): a file in the data directory, or the
+// database signInDB gives them.
 func apiTokens(dataDir string, c fileConfig) *auth.Tokens {
 	px, _ := auth.ParseProxies(strings.Join(c.TrustedProxies, ",")) // checked by parseConfig
 	return &auth.Tokens{Path: filepath.Join(dataDir, "tokens.json"), Prefix: appName, TrustedProxies: px}
 }
 
-// newServer builds the server and its sign-in (goweb auth). ac comes from authConfig.
-func newServer(e envConfig, c fileConfig, ac auth.Config, st *store, tmpl *template.Template) (*server, error) {
-	s := &server{env: e, cfg: c, tmpl: tmpl, st: st, tokens: apiTokens(e.dataDir, c), now: time.Now}
+// newServer builds the server and its sign-in (goweb auth). ac comes from authConfig and
+// tokens from apiTokens, both through signInDB.
+func newServer(e envConfig, c fileConfig, ac auth.Config, tokens *auth.Tokens, st *store, tmpl *template.Template) (*server, error) {
+	s := &server{env: e, cfg: c, tmpl: tmpl, st: st, tokens: tokens, now: time.Now}
 	s.probes = probe.New()
 	s.probes.Check("database", st.db.PingContext)
+	if ac.DB != nil { // without it nobody is signed in
+		s.probes.Check("sign-in database", ac.DB.SQL.PingContext)
+	}
 	s.apply(c)
 	ac.Title, ac.Family, ac.Version = appName, c.Family, version
 	ac.Lang = s.language

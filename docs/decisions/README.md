@@ -18,5 +18,6 @@ The template comes with [0001](0001-record-decisions.md),
 are the app's decisions too.
 
 This app's own: [0005](0005-the-collector-delivers.md) (the collector delivers; the panel never
-enters the cluster) and [0006](0006-findings-and-when-they-end.md) (what a finding is, and when it
-is over).
+enters the cluster), [0006](0006-findings-and-when-they-end.md) (what a finding is, and when it
+is over) and [0007](0007-panel-state-in-a-database.md) (several replicas: the panel's state in a
+database; it is 0005 in the template).

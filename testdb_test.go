@@ -89,7 +89,7 @@ func newFixture(t *testing.T, yml, level string) *fixture {
 	ts.StartTLS()
 	t.Cleanup(ts.Close)
 	ac.BaseURL = ts.URL
-	s, err := newServer(e, cfg, ac, st, tmpl)
+	s, err := newServer(e, cfg, ac, apiTokens(dir, cfg), st, tmpl)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-22
+- See also: [0007](0007-panel-state-in-a-database.md), the state folder when the panel has several replicas
 
 ## Context
 
@@ -28,6 +29,7 @@ each one costs a look at the setup script before any change.
 | in the container | `<APP>_CONFIG=/config/<app>.yaml`; `sign_in.providers_file: /config/auth.yaml` |
 | secrets, one file per process | `/etc/<app>/panel.env` (the panel), `/etc/<app>/worker.env` (the worker: its sealing key, its tokens) |
 | database DSN | `/etc/<app>/db.env`; when the panel and the worker reach the database at different addresses, `panel-db.env` and `worker-db.env` |
+| the panel's sign-in database, if apart from the files (0007) | `/etc/<app>/auth-db.env` |
 | state | `/var/lib/<app>/` on a server (`./data/<app>` with compose), mounted at `/data` |
 | containers | `<app>` (the panel), `<app>-worker`, `anubis-<app>`; on a server the docker network is `<app>` (compose names its own) |
 | in the repository | `config.example.yaml`, `auth.example.yaml` (only when the providers live apart), `panel.env.example`, `worker.env.example`, and compose's own `.env.example` (image, port, database password); compose mounts `./config:/config:ro` |

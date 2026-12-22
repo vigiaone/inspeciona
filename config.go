@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"gitlab.gutocarvalho.net/open/base/goweb/auth"
+	"gitlab.gutocarvalho.net/open/base/goweb/auth/authdb"
 	"gitlab.gutocarvalho.net/open/base/goweb/confkit"
 	"gitlab.gutocarvalho.net/open/base/goweb/metrics"
 )
@@ -45,6 +46,7 @@ type envConfig struct {
 	listen  string // INSPECIONA_LISTEN: host:port or :port; the healthcheck follows it
 	dataDir string // INSPECIONA_DATA_DIR: accounts, tokens, revoked sessions, the SQLite file
 	db      string // INSPECIONA_DB: a postgres:// DSN or a SQLite file (default <data dir>/inspeciona.db)
+	authDB  string // INSPECIONA_AUTH_DB: accounts, tokens and ended sessions in a database instead of the data dir (several replicas)
 	config  string // INSPECIONA_CONFIG: the YAML file; empty = the defaults below, no sign-in config
 }
 
@@ -57,7 +59,7 @@ func getenv(key, fallback string) string {
 
 // bootstrapEnv are the variables read before the file: everything else in the environment is a
 // secret (secretEnv, or a variable the file names in a *_env key).
-var bootstrapEnv = []string{"LISTEN", "DATA_DIR", "DB", "CONFIG"}
+var bootstrapEnv = []string{"LISTEN", "DATA_DIR", "DB", "AUTH_DB", "CONFIG"}
 
 // secretEnv are the fixed secrets: SECRET signs the sign-in cookies, AUTH_KEY seals TOTP secrets.
 var secretEnv = []string{"SECRET", "AUTH_KEY"}
@@ -86,7 +88,7 @@ var retiredEnv = []struct{ name, key string }{
 	{"OIDC_PROMPT", "auth.providers[].prompt"},
 	{"TOTP_LEVEL", "auth.providers[].totp_level"},
 	{"USERS_FILE", "auth.providers[].users_file"},
-	{"SESSIONS_FILE", "no key: the revoked sessions live in " + envPrefix + "_DATA_DIR"},
+	{"SESSIONS_FILE", "no key: the revoked sessions live in " + envPrefix + "_DATA_DIR or _AUTH_DB"},
 }
 
 // refuseRetiredEnv names the first former setting variable that is set, and its file key.
@@ -103,7 +105,7 @@ func loadEnv() (envConfig, error) {
 	if err := refuseRetiredEnv(os.Getenv); err != nil {
 		return envConfig{}, err
 	}
-	e := envConfig{listen: getenv("LISTEN", ":8080"), dataDir: getenv("DATA_DIR", "data"), config: getenv("CONFIG", "")}
+	e := envConfig{listen: getenv("LISTEN", ":8080"), dataDir: getenv("DATA_DIR", "data"), config: getenv("CONFIG", ""), authDB: getenv("AUTH_DB", "")}
 	e.db = getenv("DB", filepath.Join(e.dataDir, appName+".db"))
 	if _, _, err := net.SplitHostPort(e.listen); err != nil {
 		return e, fmt.Errorf("%s_LISTEN must be host:port or :port, got %q", envPrefix, e.listen)
@@ -395,6 +397,22 @@ func authConfig(c fileConfig, dataDir string) (auth.Config, error) {
 		l.TrustedProxies, _ = auth.ParseProxies(strings.Join(c.TrustedProxies, ",")) // checked by parseConfig
 	}
 	return ac, nil
+}
+
+// signInDB puts the accounts, API tokens, ended sessions and failed sign-ins in INSPECIONA_AUTH_DB
+// when it is set, so several replicas of the panel answer as one (goweb decision 0021); without
+// it they stay in the data directory. What the files hold comes in the first time. The server
+// and the command line both go through here: a command left on the files would change an account
+// nobody reads. Call close when done.
+func signInDB(e envConfig, ac *auth.Config, t *auth.Tokens) (close func(), err error) {
+	if e.authDB == "" {
+		return func() {}, nil
+	}
+	d, err := authdb.Setup(e.authDB, ac, t)
+	if err != nil {
+		return nil, fmt.Errorf("%s_AUTH_DB: %w", envPrefix, err)
+	}
+	return func() { d.SQL.Close() }, nil
 }
 
 // localProvider is the local accounts provider of ac, if there is one.

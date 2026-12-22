@@ -207,7 +207,7 @@ func TestReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	tmpl, _ := parseTemplates()
-	s, err := newServer(envConfig{dataDir: dir}, c, ac, st, tmpl)
+	s, err := newServer(envConfig{dataDir: dir}, c, ac, apiTokens(dir, c), st, tmpl)
 	if err != nil {
 		t.Fatal(err)
 	}

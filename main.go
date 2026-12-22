@@ -134,11 +134,17 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	tokens := apiTokens(e.dataDir, cfg)
+	closeAuth, err := signInDB(e, &ac, tokens)
+	if err != nil {
+		return err
+	}
+	defer closeAuth()
 	tmpl, err := parseTemplates()
 	if err != nil {
 		return err
 	}
-	s, err := newServer(e, cfg, ac, st, tmpl)
+	s, err := newServer(e, cfg, ac, tokens, st, tmpl)
 	if err != nil {
 		return err
 	}
@@ -187,11 +193,18 @@ func runCLI(cmd string, args []string, stdin io.Reader, stdout io.Writer) error 
 			return fmt.Errorf("%s_CONFIG %s: %v", envPrefix, e.config, err)
 		}
 	}
-	if err := os.MkdirAll(e.dataDir, 0o700); err != nil {
-		return err
+	if e.authDB == "" {
+		if err := os.MkdirAll(e.dataDir, 0o700); err != nil {
+			return err
+		}
 	}
 	tokens := apiTokens(e.dataDir, cfg)
 	if cmd == "token" {
+		closeAuth, err := signInDB(e, &auth.Config{}, tokens)
+		if err != nil {
+			return err
+		}
+		defer closeAuth()
 		return auth.RunTokenCLI(tokens, args, stdout)
 	}
 	if cfg.BaseURL == "" {
@@ -201,6 +214,11 @@ func runCLI(cmd string, args []string, stdin io.Reader, stdout io.Writer) error 
 	if err != nil {
 		return err
 	}
+	closeAuth, err := signInDB(e, &ac, tokens)
+	if err != nil {
+		return err
+	}
+	defer closeAuth()
 	l, ok := localProvider(ac)
 	if !ok {
 		return errors.New("no local provider in the config file's auth section: accounts are managed at the provider")

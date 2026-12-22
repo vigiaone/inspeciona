@@ -61,7 +61,7 @@ go run . worker                              # the jobs
 | `deploy/collector.yaml` | the collector's CronJob and its read-only roles, to copy into the repository that deploys the cluster |
 | `deploy/k8s.yaml` | the example for Kubernetes: panel, worker, the three probes (rule 21), to copy into the repository that deploys |
 | `.gitlab-ci.yml` | shared security stage + tests on both databases + image build on `main` |
-| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over) |
+| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database) |
 
 ## Rules a change must keep
 
@@ -73,7 +73,7 @@ Each rule: what, the goweb decision behind it, the best example among our apps.
 2. **Settings come only from the file; the environment holds only secrets and bootstrap**
    (goweb 0011, here 0002 and 0003; monitora, rastreia). Every setting in `inspeciona.yaml`, decoded
    strictly, with no environment fallback. The environment holds `INSPECIONA_LISTEN`,
-   `INSPECIONA_DATA_DIR`, `INSPECIONA_DB`, `INSPECIONA_CONFIG` (`bootstrapEnv`), `INSPECIONA_SECRET`,
+   `INSPECIONA_DATA_DIR`, `INSPECIONA_DB`, `INSPECIONA_AUTH_DB`, `INSPECIONA_CONFIG` (`bootstrapEnv`), `INSPECIONA_SECRET`,
    `INSPECIONA_AUTH_KEY` and the variables `*_env` keys name, nothing else. A variable that held a
    setting (`INSPECIONA_LANG`, `INSPECIONA_BASE_URL`, goweb's `INSPECIONA_TOTP_LEVEL`...) is listed in
    `retiredEnv` with its key and refuses start, naming both, never the value
@@ -95,8 +95,11 @@ Each rule: what, the goweb decision behind it, the best example among our apps.
    code here.
 5. **Accounts end with their tokens** (goweb 0015; rastreia). `Local.Tokens` is set for
    `/admin/users`, and `inspeciona user` runs `Local.CLI()` built from the same config as the server
-   (`TestUserCLI`, with a provider id that isn't `local`). Revoked sessions persist in the data
-   directory.
+   (`TestUserCLI`, with a provider id that isn't `local`). Accounts,
+   tokens and ended sessions are files in the data directory or, with `INSPECIONA_AUTH_DB`, tables only
+   the panel's role reaches (goweb 0021, here 0007): the server and the commands both go through
+   `signInDB`, the worker refuses the variable. Nothing two replicas would disagree on stays in
+   memory (`TestReplicas`).
 6. **The API follows goweb's standard** (goweb 0008, 0009,
    [api-standard.md](https://gitlab.gutocarvalho.net/open/base/goweb/-/blob/main/docs/api-standard.md);
    rastreia, registra). `/api/v1` on `api.Router`; reads with `RequireToken`, writes only with

@@ -2,7 +2,7 @@ module gitlab.gutocarvalho.net/open/vigia/inspeciona
 
 go 1.26.0
 
-require gitlab.gutocarvalho.net/open/base/goweb v0.34.0
+require gitlab.gutocarvalho.net/open/base/goweb v0.35.0
 
 require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
