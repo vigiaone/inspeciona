@@ -54,8 +54,11 @@ func carryOf(kind string) time.Duration {
 // cluster with 150 images is about 1.5 MB.
 const (
 	maxCollection = 8 << 20            // bytes of its parts, all together
+	maxRows       = 30_000             // everything listed in them (wire.Part.Rows): a real day of 150 images has 7,000
+	maxBegun      = 24                 // begun in a day, by cluster
 	maxQueued     = 3                  // finished and not processed yet, by cluster
 	staleQueued   = 48 * time.Hour     // queued for this long, its job is lost: given up
+	retryWait     = 10 * time.Minute   // before one whose job failed is tried again
 	keepFailed    = 7 * 24 * time.Hour // the parts of a failed one, to look into it
 )
 
@@ -84,7 +87,7 @@ type collection struct {
 	Listing   string                    // which vulnerabilities the collector lists
 	Counts    map[string]map[string]int // open findings by kind and severity
 	Unscanned []string                  // workloads running with no vulnerability report: often an image too large to scan
-	Error     string                    // a code, col_err_<code> on the page
+	Error     string                    // why it failed, a code: store, lost, superseded, parts
 }
 
 // Missing are the kinds that were not read in full.
@@ -108,6 +111,14 @@ var (
 	errParts  = errors.New("parts are missing")
 )
 
+// The first statement of what decides by a cluster's other collections: it holds the cluster's
+// row, so begins and the processing of one cluster run one after the other. Being a write, it
+// also makes SQLite wait for its turn instead of failing halfway.
+const (
+	lockCluster = `INSERT INTO cluster_locks (cluster, n) `
+	lockAgain   = ` ON CONFLICT (cluster) DO UPDATE SET n = cluster_locks.n + 1`
+)
+
 // beginCollection opens one; another still open for the same cluster is given up.
 func (s *store) beginCollection(ctx context.Context, b wire.Begin, by string, now time.Time) (collection, error) {
 	c := collection{Cluster: b.Cluster, State: colReceiving, Started: b.StartedAt.UTC().Truncate(time.Second), Received: now.UTC().Truncate(time.Second), By: by, Collector: b.Collector,
@@ -117,11 +128,15 @@ func (s *store) beginCollection(ctx context.Context, b wire.Begin, by string, no
 		return c, err
 	}
 	defer tx.Rollback() // #nosec G104 -- after Commit it is a no-op
-	var queued int
-	if err := tx.QueryRowContext(ctx, s.q(`SELECT COUNT(*) FROM collections WHERE cluster = ? AND state = 'queued'`), b.Cluster).Scan(&queued); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(lockCluster+`VALUES (?, 1)`+lockAgain), b.Cluster); err != nil {
 		return c, err
 	}
-	if queued >= maxQueued {
+	var queued, begun int
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT COALESCE(SUM(CASE WHEN state = 'queued' THEN 1 ELSE 0 END), 0), COALESCE(SUM(CASE WHEN received_at > ? THEN 1 ELSE 0 END), 0)
+  FROM collections WHERE cluster = ?`), dbTime(now.Add(-24*time.Hour)), b.Cluster).Scan(&queued, &begun); err != nil {
+		return c, err
+	}
+	if queued >= maxQueued || begun >= maxBegun {
 		return c, errBusy
 	}
 	if err := s.interrupt(ctx, tx, `cluster = ?`, b.Cluster); err != nil {
@@ -136,15 +151,16 @@ func (s *store) beginCollection(ctx context.Context, b wire.Begin, by string, no
 
 // interrupt gives up the open collections that match, with their parts.
 func (s *store) interrupt(ctx context.Context, tx *sql.Tx, cond string, arg any) error {
-	if _, err := tx.ExecContext(ctx, s.q(`DELETE FROM parts WHERE collection_id IN (SELECT id FROM collections WHERE state = 'receiving' AND `+cond+`)`), arg); err != nil {
+	// the state first: one that is being finished right now is waited for, and then left alone
+	if _, err := tx.ExecContext(ctx, s.q(`UPDATE collections SET state = 'interrupted' WHERE state = 'receiving' AND `+cond), arg); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, s.q(`UPDATE collections SET state = 'interrupted' WHERE state = 'receiving' AND `+cond), arg)
+	_, err := tx.ExecContext(ctx, s.q(`DELETE FROM parts WHERE collection_id IN (SELECT id FROM collections WHERE state = 'interrupted' AND `+cond+`)`), arg)
 	return err
 }
 
-// addPart keeps a part of an open collection; the same part sent again replaces itself.
-func (s *store) addPart(ctx context.Context, id int64, part int, body []byte) error {
+// addPart keeps a part (rows: its wire.Part.Rows) of an open collection; the same part sent again replaces itself.
+func (s *store) addPart(ctx context.Context, id int64, part int, body []byte, rows int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -153,15 +169,15 @@ func (s *store) addPart(ctx context.Context, id int64, part int, body []byte) er
 	if err := s.lockOpen(ctx, tx, id); err != nil {
 		return err
 	}
-	var sum int
-	if err := tx.QueryRowContext(ctx, s.q(`SELECT COALESCE(SUM(size), 0) FROM parts WHERE collection_id = ? AND part <> ?`), id, part).Scan(&sum); err != nil {
+	var sum, listed int
+	if err := tx.QueryRowContext(ctx, s.q(`SELECT COALESCE(SUM(size), 0), COALESCE(SUM(item_rows), 0) FROM parts WHERE collection_id = ? AND part <> ?`), id, part).Scan(&sum, &listed); err != nil {
 		return err
 	}
-	if sum+len(body) > maxCollection {
+	if sum+len(body) > maxCollection || listed+rows > maxRows {
 		return errTooBig
 	}
-	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO parts (collection_id, part, size, body) VALUES (?, ?, ?, ?)
-  ON CONFLICT (collection_id, part) DO UPDATE SET size = excluded.size, body = excluded.body`), id, part, len(body), string(body)); err != nil {
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO parts (collection_id, part, size, body, item_rows) VALUES (?, ?, ?, ?, ?)
+  ON CONFLICT (collection_id, part) DO UPDATE SET size = excluded.size, body = excluded.body, item_rows = excluded.item_rows`), id, part, len(body), string(body), rows); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -320,6 +336,7 @@ type view struct {
 	findings   map[string]seenRow // by key
 	carried    map[string]bool    // images with a tag that is stored, not reported and not replaced
 	secrets    []*wire.Secrets
+	parts      int // how many were read
 	configs    []*wire.Resource
 }
 
@@ -348,13 +365,14 @@ func (s *store) readParts(ctx context.Context, tx *sql.Tx, id int64, ok map[stri
 	defer rows.Close()
 	used := map[string]map[wire.Workload]bool{} // by image: a set, for an image spread over many parts
 	for rows.Next() {
+		v.parts++
 		var body []byte
 		if err := rows.Scan(&body); err != nil {
 			return nil, err
 		}
 		var p wire.Part
 		if err := json.Unmarshal(body, &p); err != nil {
-			return nil, err
+			return nil, fmt.Errorf("%w: part %d: %w", errParts, v.parts, err)
 		}
 		for _, it := range p.Items {
 			switch {
@@ -490,8 +508,9 @@ type knownFinding struct {
 	id       int64
 	kind     string
 	resource string
-	same     string // what a new sighting may change
-	lastSeen time.Time
+	severity string
+	same     string    // what a new sighting may change
+	silent   time.Time // since when full readings say nothing about its image or resource
 	gone     bool
 }
 
@@ -499,7 +518,9 @@ func sameOf(f finding, osPkg bool) string {
 	return strings.Join([]string{f.Severity, f.Version, f.Fixed, f.Title, fmt.Sprint(osPkg)}, "\x00")
 }
 
-// processCollection stores a queued collection. One already processed is returned as it is.
+// processCollection stores a queued collection. One already processed is returned as it is; one
+// older than what is stored already (its worker died, and a newer one came first) is given up:
+// it would undo what the newer one said. errParts is a collection that will never be readable.
 func (s *store) processCollection(ctx context.Context, id int64, now time.Time) (collection, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -507,12 +528,29 @@ func (s *store) processCollection(ctx context.Context, id int64, now time.Time) 
 	}
 	defer tx.Rollback() // #nosec G104 -- after Commit it is a no-op
 	q := s.q
+	if _, err := tx.ExecContext(ctx, q(lockCluster+`SELECT cluster, 1 FROM collections WHERE id = ?`+lockAgain), id); err != nil {
+		return collection{}, err
+	}
 	c, err := scanCollection(tx.QueryRowContext(ctx, q(`SELECT `+collectionCols+` FROM collections WHERE id = ?`), id))
 	if err != nil || c.State != colQueued {
 		return c, err
 	}
 	at := dbTime(now)
 	c.Finished = now
+	var newer int
+	if err := tx.QueryRowContext(ctx, q(`SELECT COUNT(*) FROM collections WHERE cluster = ? AND id > ? AND state IN ('complete', 'partial')`), c.Cluster, id).Scan(&newer); err != nil {
+		return c, err
+	}
+	if newer > 0 {
+		c.State, c.Error = colFailed, "superseded"
+		if _, err := tx.ExecContext(ctx, q(`UPDATE collections SET state = ?, error = ?, finished_at = ? WHERE id = ?`), c.State, c.Error, at, id); err != nil {
+			return c, err
+		}
+		if _, err := tx.ExecContext(ctx, q(`DELETE FROM parts WHERE collection_id = ?`), id); err != nil {
+			return c, err
+		}
+		return c, tx.Commit()
+	}
 
 	first := map[string]bool{} // kinds read in full before
 	if err := each(ctx, tx, q(`SELECT kind FROM sources WHERE cluster = ?`), []any{c.Cluster}, func(rows *sql.Rows) error {
@@ -541,25 +579,32 @@ func (s *store) processCollection(ctx context.Context, id int64, now time.Time) 
 	if err != nil {
 		return c, err
 	}
+	if v.parts != c.Parts {
+		return c, errParts // an incomplete one would close what it does not mention
+	}
 
 	if err := s.saveImages(ctx, tx, c.Cluster, v, ok[wire.Vuln], now); err != nil {
 		return c, err
 	}
+	unread, err := s.secretsUnread(ctx, tx, c.Cluster, v)
+	if err != nil {
+		return c, err
+	}
 
 	known := map[string]knownFinding{}
-	if err := each(ctx, tx, q(`SELECT key, id, kind, resource, severity, version, fixed, title, os_package, last_seen, gone_at IS NOT NULL FROM findings WHERE cluster = ?`),
+	if err := each(ctx, tx, q(`SELECT key, id, kind, resource, severity, version, fixed, title, os_package, silent_since, gone_at IS NOT NULL FROM findings WHERE cluster = ?`),
 		[]any{c.Cluster}, func(rows *sql.Rows) error {
 			var (
 				key   string
 				k     knownFinding
 				f     finding
 				osPkg int
-				last  sql.NullString
+				quiet sql.NullString
 			)
-			if err := rows.Scan(&key, &k.id, &k.kind, &k.resource, &f.Severity, &f.Version, &f.Fixed, &f.Title, &osPkg, &last, &k.gone); err != nil {
+			if err := rows.Scan(&key, &k.id, &k.kind, &k.resource, &f.Severity, &f.Version, &f.Fixed, &f.Title, &osPkg, &quiet, &k.gone); err != nil {
 				return err
 			}
-			k.same, k.lastSeen = sameOf(f, osPkg == 1), dbkit.ParseTime(last)
+			k.severity, k.same, k.silent = f.Severity, sameOf(f, osPkg == 1), dbkit.ParseTime(quiet)
 			known[key] = k
 			return nil
 		}); err != nil {
@@ -581,12 +626,16 @@ func (s *store) processCollection(ctx context.Context, id int64, now time.Time) 
 		case k.gone:
 			// back after it was gone: a new occurrence, so an old "it is fine" no longer covers it
 			c.New++
-			if _, err := tx.ExecContext(ctx, q(`UPDATE findings SET last_seen = ?, gone_at = NULL, gone_in = 0, opened_in = ?, baseline = 0, ignored_at = NULL, ignored_by = '',
+			if _, err := tx.ExecContext(ctx, q(`UPDATE findings SET last_seen = ?, silent_since = NULL, gone_at = NULL, gone_in = 0, opened_in = ?, baseline = 0, ignored_at = NULL, ignored_by = '',
   severity = ?, version = ?, fixed = ?, title = ?, os_package = ? WHERE id = ?`), at, id, f.Severity, f.Version, f.Fixed, f.Title, bit(f.os), k.id); err != nil {
 				return c, err
 			}
 		case k.same != sameOf(f.finding, f.os):
-			if _, err := tx.ExecContext(ctx, q(`UPDATE findings SET last_seen = ?, severity = ?, version = ?, fixed = ?, title = ?, os_package = ? WHERE id = ?`),
+			heard := "" // worse than what was ignored: a person has to look again
+			if severityRank(f.Severity) < severityRank(k.severity) {
+				heard = `ignored_at = NULL, ignored_by = '', `
+			}
+			if _, err := tx.ExecContext(ctx, q(`UPDATE findings SET `+heard+`last_seen = ?, silent_since = NULL, severity = ?, version = ?, fixed = ?, title = ?, os_package = ? WHERE id = ?`),
 				at, f.Severity, f.Version, f.Fixed, f.Title, bit(f.os), k.id); err != nil {
 				return c, err
 			}
@@ -601,24 +650,35 @@ func (s *store) processCollection(ctx context.Context, id int64, now time.Time) 
 			return c, err
 		}
 	}
-	if err := s.setMany(ctx, tx, `UPDATE findings SET last_seen = ?`, []any{at}, still); err != nil {
+	if err := s.setMany(ctx, tx, `UPDATE findings SET last_seen = ?, silent_since = NULL`, []any{at}, still); err != nil {
 		return c, err
 	}
-	var gone []any
+	var gone, quiet []any
 	for key, k := range known {
 		if _, seen := v.findings[key]; seen || k.gone || !ok[k.kind] {
 			continue
 		}
 		silent := !v.resources[k.kind][k.resource]
-		if k.kind == wire.Vuln || k.kind == wire.Secret {
+		switch k.kind {
+		case wire.Vuln:
 			silent = silent || v.carried[k.resource]
+		case wire.Secret:
+			silent = silent || unread[k.resource]
 		}
-		if silent && now.Sub(k.lastSeen) <= carryOf(k.kind) {
+		// counted from the first full reading that left it out: days without a reading say nothing
+		if silent && k.silent.IsZero() {
+			quiet = append(quiet, k.id)
+			continue
+		}
+		if silent && now.Sub(k.silent) <= carryOf(k.kind) {
 			continue
 		}
 		gone = append(gone, k.id)
 	}
 	c.Gone = len(gone)
+	if err := s.setMany(ctx, tx, `UPDATE findings SET silent_since = ?`, []any{at}, quiet); err != nil {
+		return c, err
+	}
 	if err := s.setMany(ctx, tx, `UPDATE findings SET gone_at = ?, gone_in = ?`, []any{at, id}, gone); err != nil {
 		return c, err
 	}
@@ -699,7 +759,26 @@ func (s *store) saveImages(ctx context.Context, tx *sql.Tx, cluster string, v *v
 		return nil
 	}
 	at := dbTime(now)
-	usedBy := map[string]map[string]bool{} // workload -> the images it uses now
+	type id struct{ repo, tag string }
+	type stored struct {
+		where  []string
+		silent time.Time
+	}
+	before := map[id]stored{} // the tags in use until now
+	if err := each(ctx, tx, s.q(`SELECT repo, tag, workloads, silent_since FROM images WHERE cluster = ? AND gone_at IS NULL`), []any{cluster}, func(rows *sql.Rows) error {
+		var (
+			x     id
+			where string
+			quiet sql.NullString
+		)
+		err := rows.Scan(&x.repo, &x.tag, &where, &quiet)
+		before[x] = stored{lines(where), dbkit.ParseTime(quiet)}
+		return err
+	}); err != nil {
+		return err
+	}
+	type use struct{ workload, repo string }
+	moved := map[use]bool{} // a workload began to use another tag of the image
 	for _, m := range v.images {
 		var osCrit, osHigh int
 		for _, x := range m.Vulns {
@@ -714,49 +793,90 @@ func (s *store) saveImages(ctx context.Context, tx *sql.Tx, cluster string, v *v
 		}
 		where := paths(m)
 		for _, p := range where {
-			now := usedBy[p]
-			if now == nil {
-				now = map[string]bool{}
-				usedBy[p] = now
+			if !slices.Contains(before[id{m.Repo, m.Tag}].where, p) {
+				moved[use{p, m.Repo}] = true
 			}
-			now[m.Repo] = true
 		}
 		if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO images (cluster, repo, tag, digest, os, workloads, critical, high, medium, low, unknown, os_critical, os_high, first_seen, last_seen)
   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (cluster, repo, tag) DO UPDATE SET digest = excluded.digest, os = excluded.os, workloads = excluded.workloads, critical = excluded.critical, high = excluded.high,
-  medium = excluded.medium, low = excluded.low, unknown = excluded.unknown, os_critical = excluded.os_critical, os_high = excluded.os_high, last_seen = excluded.last_seen, gone_at = NULL`),
+  medium = excluded.medium, low = excluded.low, unknown = excluded.unknown, os_critical = excluded.os_critical, os_high = excluded.os_high, last_seen = excluded.last_seen, silent_since = NULL, gone_at = NULL`),
 			cluster, m.Repo, m.Tag, m.Digest, m.OS, strings.Join(where, "\n"), m.Counts.Critical, m.Counts.High, m.Counts.Medium, m.Counts.Low, m.Counts.Unknown, osCrit, osHigh, at, at); err != nil {
 			return err
 		}
 	}
-	// A tag not reported now is gone at once when a workload that used it uses another tag of the
-	// same image (it was updated); otherwise only after carry, and until then the image's findings
-	// stay too (v.carried).
-	type id struct{ repo, tag string }
-	var out []id
-	if err := each(ctx, tx, s.q(`SELECT repo, tag, workloads, last_seen FROM images WHERE cluster = ? AND gone_at IS NULL`), []any{cluster}, func(rows *sql.Rows) error {
-		var (
-			x     id
-			where string
-			last  sql.NullString
-		)
-		if err := rows.Scan(&x.repo, &x.tag, &where, &last); err != nil {
+	// A tag not reported now is gone at once when a workload that used it began to use another tag
+	// of the same image (it was updated); otherwise only after carry, and until then the image's
+	// findings stay too (v.carried).
+	for x, old := range before {
+		if v.images[x.repo+"\x00"+x.tag] != nil {
+			continue
+		}
+		set := `gone_at`
+		if !slices.ContainsFunc(old.where, func(p string) bool { return moved[use{p, x.repo}] }) && (old.silent.IsZero() || now.Sub(old.silent) <= defaultCarry) {
+			v.carried[x.repo] = true
+			if !old.silent.IsZero() {
+				continue
+			}
+			set = `silent_since`
+		}
+		if _, err := tx.ExecContext(ctx, s.q(`UPDATE images SET `+set+` = ? WHERE cluster = ? AND repo = ? AND tag = ?`), at, cluster, x.repo, x.tag); err != nil {
 			return err
 		}
-		if v.images[x.repo+"\x00"+x.tag] != nil {
-			return nil
+	}
+	return nil
+}
+
+// secretsUnread are the images with a tag in use whose secrets were not reported now: what was
+// found in it before is not over.
+func (s *store) secretsUnread(ctx context.Context, tx *sql.Tx, cluster string, v *view) (map[string]bool, error) {
+	read := map[[2]string]bool{}
+	for _, x := range v.secrets {
+		read[[2]string{x.Repo, x.Tag}] = true
+	}
+	out := map[string]bool{}
+	return out, each(ctx, tx, s.q(`SELECT repo, tag FROM images WHERE cluster = ? AND gone_at IS NULL`), []any{cluster}, func(rows *sql.Rows) error {
+		var m [2]string
+		err := rows.Scan(&m[0], &m[1])
+		if !read[m] {
+			out[m[0]] = true
 		}
-		if slices.ContainsFunc(lines(where), func(p string) bool { return usedBy[p][x.repo] }) || now.Sub(dbkit.ParseTime(last)) > defaultCarry {
-			out = append(out, x)
-		} else {
-			v.carried[x.repo] = true
-		}
-		return nil
-	}); err != nil {
+		return err
+	})
+}
+
+// retryLost queues again the finished collections nothing works on: the database failed while one
+// was stored, or its job was never written. After three failed jobs it is given up.
+func (s *store) retryLost(ctx context.Context, now time.Time) error {
+	type lost struct {
+		id     int64
+		failed int
+	}
+	var ls []lost
+	rows, err := s.db.QueryContext(ctx, s.q(`SELECT c.id, (SELECT COUNT(*) FROM jobs j WHERE j.kind = ? AND j.payload = CAST(c.id AS TEXT) AND j.state = 'failed')
+  FROM collections c WHERE c.state = 'queued' AND c.received_at < ? AND NOT EXISTS (SELECT 1 FROM jobs j WHERE j.kind = ? AND j.payload = CAST(c.id AS TEXT)
+  AND (j.state IN ('queued', 'running') OR j.finished_at > ?))`), jobProcess, dbTime(now.Add(-retryWait)), jobProcess, dbTime(now.Add(-retryWait)))
+	if err != nil {
 		return err
 	}
-	for _, x := range out {
-		if _, err := tx.ExecContext(ctx, s.q(`UPDATE images SET gone_at = ? WHERE cluster = ? AND repo = ? AND tag = ?`), at, cluster, x.repo, x.tag); err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var l lost
+		if err := rows.Scan(&l.id, &l.failed); err != nil {
+			return err
+		}
+		ls = append(ls, l)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, l := range ls {
+		if l.failed >= 3 {
+			err = s.failCollection(ctx, l.id, "store")
+		} else if err = s.jobs.EnqueueWith(jobProcess, fmt.Sprintf("%s@%d@%d", jobProcess, l.id, now.Unix()), fmt.Sprint(l.id), "worker", now, now); errors.Is(err, jobs.ErrQueued) {
+			err = nil
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -825,6 +945,9 @@ func (c collection) describe() string {
 		head += " (first collection)"
 	}
 	out := fmt.Sprintf("%s: %s, %d open, %d new, %d gone", head, c.State, c.Open, c.New, c.Gone)
+	if c.State == colFailed {
+		return head + ": not stored: " + c.Error
+	}
 	if m := c.Missing(); len(m) > 0 {
 		out += "; not read: " + strings.Join(m, ", ")
 	}

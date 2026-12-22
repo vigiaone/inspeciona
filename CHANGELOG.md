@@ -3,6 +3,21 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.2.1 — 2026-12-22
+
+From a security review before the first installation:
+
+- Findings no longer look fixed when they were not read: after days without a collection, when
+  one tag's report is missing, when a benchmark's result is empty, or when an older collection is
+  processed after a newer one.
+- An ignored finding that becomes more severe is open again.
+- One odd name in a report no longer stops the whole delivery.
+- A collection the database could not store is tried again, and a worker that is stopping
+  finishes the one it has.
+- A collection is limited to 30,000 rows, a cluster to 24 collections a day. The worker's memory
+  limit is 256 MB in docker-compose.yml.
+- Links to a vulnerability's page are made only from a well-formed CVE or GHSA id.
+
 ## 0.2.0 — 2026-12-22
 
 - The panel can run several replicas, with the accounts, tokens and sessions in the database

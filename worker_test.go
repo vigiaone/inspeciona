@@ -27,7 +27,7 @@ func TestSchemaGrows(t *testing.T) {
 		t.Fatal(err)
 	}
 	sqliteSchema = append(slices.Clone(sqliteSchema), `CREATE TABLE IF NOT EXISTS later (id INTEGER)`)
-	pgMigrations = append(slices.Clone(pgMigrations), pgkit.Migration{Name: "app-2", SQL: `CREATE TABLE later (id INTEGER)`})
+	pgMigrations = append(slices.Clone(pgMigrations), pgkit.Migration{Name: "app-3", SQL: `CREATE TABLE later (id INTEGER)`})
 	t.Cleanup(func() {
 		sqliteSchema, pgMigrations = sqliteSchema[:len(sqliteSchema)-1], pgMigrations[:len(pgMigrations)-1]
 	})
@@ -127,3 +127,35 @@ func TestUserCLI(t *testing.T) {
 }
 
 func writeFile(path, body string) error { return os.WriteFile(path, []byte(body), 0o600) }
+
+// TestLostJobIsRetried: a collection whose job failed or vanished is tried again some minutes
+// later, three times, and then given up.
+func TestLostJobIsRetried(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	id := f.deliver(t, day(), nil)
+	jobsOf := func(state string) int {
+		return f.count(t, `SELECT COUNT(*) FROM jobs WHERE kind = 'process' AND state = '`+state+`'`)
+	}
+	for try := 1; try <= 3; try++ {
+		if _, err := f.st.db.Exec(f.st.q(`UPDATE jobs SET state = 'failed', finished_at = ? WHERE state = 'queued'`), dbTime(now)); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.st.retryLost(t.Context(), now.Add(time.Minute)); err != nil || jobsOf("queued") != 0 {
+			t.Fatalf("too soon: %v", err)
+		}
+		now = now.Add(retryWait + time.Minute)
+		for range 2 { // asked twice, queued once
+			if err := f.st.retryLost(t.Context(), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if want := min(1, 3-try); jobsOf("queued") != want {
+			t.Fatalf("try %d: %d queued, want %d", try, jobsOf("queued"), want)
+		}
+	}
+	if c, err := f.st.collection(t.Context(), id); err != nil || c.State != colFailed {
+		t.Errorf("%v %+v", err, c)
+	}
+}

@@ -306,7 +306,7 @@ paths:
       tags: [collect]
       operationId: addItems
       summary: Send one part of a collection
-      description: The same part sent again replaces itself. A body has at most 1 MiB and 5000 items, a collection 8 MiB.
+      description: The same part sent again replaces itself. A body has at most 1 MiB and 5000 items, a collection 8 MiB and 30000 rows (items and what they list).
       security:
         - bearer: [collections:write]
       parameters:
@@ -762,9 +762,10 @@ components:
       type: object
       description: Which rule, in which file; never the text that matched.
       additionalProperties: false
-      required: [repo, rows]
+      required: [repo, tag, rows]
       properties:
         repo: {type: string, maxLength: 400}
+        tag: {type: string, maxLength: 400, description: "The image's tag, as in its own item."}
         rows:
           type: array
           items:

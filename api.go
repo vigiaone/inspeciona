@@ -193,7 +193,7 @@ func (s *server) apiBegin(w http.ResponseWriter, r *http.Request) {
 	}
 	c, err := s.st.beginCollection(r.Context(), b, who(r), now)
 	if errors.Is(err, errBusy) {
-		api.Error(w, http.StatusConflict, "busy", "earlier collections of this cluster still wait for the worker")
+		api.Error(w, http.StatusConflict, "busy", "earlier collections of this cluster still wait for the worker, or too many were begun today")
 		return
 	} else if err != nil {
 		s.apiFail(w, "begin collection", err)
@@ -261,11 +261,11 @@ func (s *server) apiItems(w http.ResponseWriter, r *http.Request) {
 		s.apiFail(w, "part", err)
 		return
 	}
-	if err := s.st.addPart(r.Context(), id, part, body); errors.Is(err, errState) {
+	if err := s.st.addPart(r.Context(), id, part, body, p.Rows()); errors.Is(err, errState) {
 		api.Error(w, http.StatusConflict, "not_open", "the collection is not open")
 		return
 	} else if errors.Is(err, errTooBig) {
-		api.Error(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("a collection is limited to %d bytes", maxCollection))
+		api.Error(w, http.StatusRequestEntityTooLarge, "too_large", fmt.Sprintf("a collection is limited to %d bytes and %d rows", maxCollection, maxRows))
 		return
 	} else if err != nil {
 		s.apiFail(w, "part", err)

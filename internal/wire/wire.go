@@ -25,6 +25,7 @@ const (
 	MaxRows      = 5000    // vulnerabilities, checks, secrets or controls in one item
 	MaxText      = 300     // runes kept of a text
 	MaxName      = 400     // bytes of a name (an image, a resource)
+	maxCount     = 1e9     // of anything counted
 )
 
 // Kinds of finding. Each is also a source: what the collector could read in full, or not.
@@ -128,6 +129,7 @@ type VulnRow struct {
 // still comes, so what was there before can go away.
 type Secrets struct {
 	Repo string      `json:"repo"`
+	Tag  string      `json:"tag"` // as the image's: with a tag in use not read, nothing is over
 	Rows []SecretRow `json:"rows"`
 }
 
@@ -208,6 +210,92 @@ func Clean(s string) string {
 	return b.String()
 }
 
+// Rows is how much of the panel's memory the part takes: its items and everything listed in them.
+func (p Part) Rows() int {
+	n := len(p.Items)
+	for _, it := range p.Items {
+		switch {
+		case it.Image != nil:
+			n += len(it.Image.Vulns) + len(it.Image.Workloads)
+		case it.Secrets != nil:
+			n += len(it.Secrets.Rows)
+		case it.Resource != nil:
+			n += len(it.Resource.Checks)
+		case it.Benchmark != nil:
+			n += len(it.Benchmark.Controls)
+		}
+	}
+	return n
+}
+
+// Fit makes an item the panel takes out of one with an odd name in it: one refused name would
+// stop the whole cluster's delivery. What only describes is shortened; what identifies keeps a
+// hash of the original, so it stays the same finding every day.
+func (it Item) Fit() {
+	switch {
+	case it.Image != nil:
+		m := it.Image
+		fit(true, &m.Repo)
+		fit(false, &m.Tag, &m.Digest)
+		m.OS = short(m.OS)
+		for i := range m.Workloads {
+			w := &m.Workloads[i]
+			fit(true, &w.Kind, &w.Name)
+			fit(false, &w.Namespace)
+		}
+		for i := range m.Vulns {
+			v := &m.Vulns[i]
+			fit(true, &v.ID, &v.Package)
+			v.Version, v.Fixed = short(v.Version), short(v.Fixed)
+		}
+	case it.Secrets != nil:
+		fit(true, &it.Secrets.Repo)
+		fit(false, &it.Secrets.Tag)
+		for i := range it.Secrets.Rows {
+			fit(true, &it.Secrets.Rows[i].Rule)
+		}
+	case it.Resource != nil:
+		fit(true, &it.Resource.Type, &it.Resource.Name)
+		fit(false, &it.Resource.Namespace)
+		for i := range it.Resource.Checks {
+			fit(true, &it.Resource.Checks[i].ID)
+		}
+	case it.Benchmark != nil:
+		fit(true, &it.Benchmark.Name)
+		fit(false, &it.Benchmark.Node)
+		for i := range it.Benchmark.Controls {
+			fit(true, &it.Benchmark.Controls[i].ID)
+		}
+	}
+}
+
+func fit(needed bool, ss ...*string) {
+	for _, s := range ss {
+		if *s == "" && needed {
+			*s = "?"
+		}
+		if optional(*s) != nil {
+			h := sha256.Sum256([]byte(*s))
+			*s = cutBytes(Clean(*s), MaxName-20) + "~" + hex.EncodeToString(h[:8])
+		}
+	}
+}
+
+func short(s string) string {
+	if optional(s) == nil {
+		return s
+	}
+	return cutBytes(Clean(s), MaxName)
+}
+
+// cutBytes is the start of s, at most n bytes, never half a character.
+func cutBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return strings.ToValidUTF8(s[:n], "")
+}
+
 // Key is the stable identity of a finding within a cluster: the same thing found again has the
 // same key. Changing what goes into it makes every stored finding new again: keep it as it is.
 func Key(kind, resource string, ident ...string) string {
@@ -278,6 +366,9 @@ func (it Item) check() error {
 		if err := names(it.Secrets.Repo); err != nil {
 			return err
 		}
+		if err := optional(it.Secrets.Tag); err != nil {
+			return err
+		}
 		if len(it.Secrets.Rows) > MaxRows {
 			return errors.New("secrets: too many rows")
 		}
@@ -313,7 +404,7 @@ func (it Item) check() error {
 		if err := optional(b.Node); err != nil {
 			return err
 		}
-		if len(b.Controls) > MaxRows || b.Pass < 0 || b.Fail < 0 || b.Warn < 0 {
+		if len(b.Controls) > MaxRows || badCount(b.Pass, b.Fail, b.Warn) {
 			return errors.New("benchmark: too many rows, or a bad count")
 		}
 		for _, c := range b.Controls {
@@ -326,7 +417,12 @@ func (it Item) check() error {
 }
 
 func (c Counts) bad() bool {
-	return min(c.Critical, c.High, c.Medium, c.Low, c.Unknown) < 0
+	return badCount(c.Critical, c.High, c.Medium, c.Low, c.Unknown)
+}
+
+// badCount is a count below zero or that no cluster has (and an INTEGER column might not take).
+func badCount(ns ...int) bool {
+	return slices.Min(ns) < 0 || slices.Max(ns) > maxCount
 }
 
 // row checks a finding's severity and the names that identify it.
@@ -365,7 +461,7 @@ func (f Finish) Check() error {
 		if !slices.Contains(Kinds, k) {
 			return errors.New("sources: unknown kind")
 		}
-		if s.Reports < 0 || s.Totals.bad() {
+		if badCount(s.Reports) || s.Totals.bad() {
 			return errors.New("sources: a bad count")
 		}
 	}

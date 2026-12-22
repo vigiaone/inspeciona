@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -100,11 +101,16 @@ func (w *worker) runner() *jobs.Runner {
 		LastRun: func() (time.Time, error) {
 			return w.st.lastUpkeep(context.Background())
 		},
-		BeforeTick: func(time.Time) { w.reload() },
-		Handlers:   map[string]jobs.Handler{jobProcess: w.process, jobUpkeep: w.upkeep, jobDaily: w.upkeep},
-		Now:        w.now,
-		Tick:       workerTick,
-		Lease:      workerLease,
+		BeforeTick: func(now time.Time) {
+			w.reload()
+			if err := w.st.retryLost(context.Background(), now); err != nil {
+				log.Printf("queue: %v", err)
+			}
+		},
+		Handlers: map[string]jobs.Handler{jobProcess: w.process, jobUpkeep: w.upkeep, jobDaily: w.upkeep},
+		Now:      w.now,
+		Tick:     workerTick,
+		Lease:    workerLease,
 	}
 }
 
@@ -136,11 +142,14 @@ func (w *worker) process(ctx context.Context, j *jobs.Job, _ jobs.Schedule) (str
 	if err != nil {
 		return "bad collection id", false
 	}
+	ctx = context.WithoutCancel(ctx) // it takes a second or two: a stopping worker finishes it
 	c, err := w.st.processCollection(ctx, id, w.now())
 	if err != nil {
 		log.Printf("collection %d: %v", id, err)
-		if err := w.st.failCollection(context.WithoutCancel(ctx), id, "store"); err != nil {
-			log.Printf("collection %d: %v", id, err)
+		if errors.Is(err, errParts) { // for good; anything else stays queued and is tried again (retryLost)
+			if err := w.st.failCollection(ctx, id, "parts"); err != nil {
+				log.Printf("collection %d: %v", id, err)
+			}
 		}
 		return "could not be stored (see the worker's log)", false // never the error's text on the page
 	}

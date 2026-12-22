@@ -22,14 +22,20 @@ revisions, and unrated vulnerabilities come and go as the databases change.
   not news; so is what appears because the collector began to list more severities.
 - **Over** only when its kind was read in full: at once when its image or resource was reported
   without it; after 7 days when nothing was said about the image or resource (15 for nodes, whose
-  benchmark is weekly). An image with several tags in use counts as reported only when each tag
-  was, or when the workload that used it now uses another.
+  benchmark is weekly), counted from the first full reading that left it out: days without a
+  reading say nothing. An image with several tags in use counts as reported only when each tag
+  was (its vulnerabilities and its secrets, each by its own reports), or when the workload that
+  used the tag began to use another one.
+- **An empty result is not a clean one**: a benchmark that checked nothing, or that counts failures
+  without naming them, is a source not read.
+- **In order and whole**: a collection older than what is stored is given up (`superseded`), and
+  one with a part missing is never stored.
 - **Finished Jobs** keep old images around: an image counts as in use by them only when nothing
   else runs it.
 - **Listed or counted.** Critical and high vulnerabilities are listed one by one; every severity is
   counted by image. The collector's file can list more. Unrated ones are only counted: on a real
   cluster about 50 of them appear or go every day by themselves.
-- **Ignore or except.** Ignoring lasts until the finding is over. An exception, with a reason, is
+- **Ignore or except.** Ignoring lasts until the finding is over or becomes more severe. An exception, with a reason, is
   for good: one finding, an image or resource (or all under a prefix ending in `/`), a CVE or
   check, never a whole kind.
 - What is over is kept for `retention_days`; a cluster's last collection always stays.

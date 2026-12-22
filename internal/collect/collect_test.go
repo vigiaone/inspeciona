@@ -221,3 +221,38 @@ func TestTagOfPinnedImages(t *testing.T) {
 		}
 	}
 }
+
+// One odd value stops nobody's delivery, and stays the same finding every day.
+func TestOddNames(t *testing.T) {
+	long := strings.Repeat("9", 500)
+	line := `{` + meta("x", "ReplicaSet", "web-5c65d7fbf6", d1) + `,"report":{` + artifact + `,"vulnerabilities":[
+	  {"vulnerabilityID":"CVE-1","resource":"` + long + `a","installedVersion":"` + long + `","fixedVersion":"1\u0007","severity":"CRITICAL"},
+	  {"vulnerabilityID":"CVE-1","resource":"` + long + `b","installedVersion":"1","severity":"CRITICAL"},
+	  {"vulnerabilityID":"","resource":"c","installedVersion":"1","severity":"CRITICAL"}]}}`
+	in := map[string][]string{kube.Vulnerabilities: {strings.ReplaceAll(line, "\n", "")}}
+	res, by := read(t, in)
+	if !res.Sources[wire.Vuln].OK {
+		t.Fatalf("%v", res.Problems)
+	}
+	vs := by[wire.Vuln][0].Image.Vulns
+	if err := (wire.Part{Items: by[wire.Vuln]}).Check(); err != nil || len(vs) != 3 || vs[0].Package == vs[1].Package || vs[2].ID != "?" || len(vs[0].Version) > wire.MaxName {
+		t.Errorf("%v %+v", err, vs)
+	}
+	if _, again := read(t, in); again[wire.Vuln][0].Image.Vulns[0].Package != vs[0].Package {
+		t.Error("another name the next time")
+	}
+}
+
+// An empty result is a source that was not read, never a clean node or a passed benchmark.
+func TestEmptyBenchmarks(t *testing.T) {
+	for _, l := range []string{`{"node":"n1"}`, `{"node":"n1","Totals":{"total_pass":3,"total_fail":2},"checks":[]}`} {
+		if res, _ := read(t, map[string][]string{"kube-bench": {l}}); res.Sources[wire.Node].OK {
+			t.Errorf("taken: %s", l)
+		}
+	}
+	for _, s := range []string{`{"summary":{"passCount":20,"failCount":7}}`, `{"summary":{}}`} {
+		if res, _ := read(t, map[string][]string{kube.Compliance: {`{"metadata":{"name":"cis"},"status":` + s + `}`}}); res.Sources[wire.Compliance].OK {
+			t.Errorf("taken: %s", s)
+		}
+	}
+}

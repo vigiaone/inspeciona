@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -58,13 +59,19 @@ func (f finding) State() string {
 	return stateOpen
 }
 
+// The whole id, so what a collector sent never picks another page of the site.
+var (
+	cveID  = regexp.MustCompile(`^CVE-[0-9]{4}-[0-9]{4,}$`)
+	ghsaID = regexp.MustCompile(`^GHSA(-[0-9a-z]{4}){3}$`)
+)
+
 // URL is where the vulnerability is described ("" for anything else).
 func (f finding) URL() string {
 	switch {
 	case f.Kind != wire.Vuln:
-	case strings.HasPrefix(f.Ident, "CVE-"):
+	case cveID.MatchString(f.Ident):
 		return "https://nvd.nist.gov/vuln/detail/" + f.Ident
-	case strings.HasPrefix(f.Ident, "GHSA-"):
+	case ghsaID.MatchString(f.Ident):
 		return "https://github.com/advisories/" + f.Ident
 	}
 	return ""

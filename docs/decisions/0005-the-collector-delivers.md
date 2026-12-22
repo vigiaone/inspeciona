@@ -29,7 +29,7 @@ attacks): of a real day's 8 bodies, 6 were refused.
 - Someone who has such a firewall must let the bodies of `POST /api/v1/collections/{id}/items`
   through, on that route only. So the app counts on no inspection there: it checks the token, its
   scopes and whose the collection is before it reads a byte, limits a body to 1 MiB and a
-  collection to 8 MiB, refuses unknown fields and bad names, stores what it checked (never what
+  collection to 8 MiB and 30,000 rows, refuses unknown fields and bad names, stores what it checked (never what
   was sent), and escapes every text on the way out.
 
 ## Consequences

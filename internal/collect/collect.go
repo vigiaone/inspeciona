@@ -58,6 +58,12 @@ func Read(ctx context.Context, r kube.Reader, o Options) Result {
 		if err == nil && src.Reports == 0 {
 			err = errors.New("no reports: not taken for a clean cluster")
 		}
+		for i := 0; err == nil && i < len(items); i++ {
+			items[i].Fit()
+			if err = (wire.Part{Items: items[i : i+1]}).Check(); err != nil {
+				err = fmt.Errorf("the panel would refuse a report: %w", err)
+			}
+		}
 		if err != nil {
 			res.Problems[s.kind] = err
 			res.Sources[s.kind] = wire.Source{Reports: src.Reports}
@@ -213,8 +219,9 @@ const labelName = "trivy-operator.resource.name"
 
 func secrets(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error) {
 	type report struct {
-		path, name, repo string
-		rows             []wire.SecretRow
+		path, name string
+		image      [2]string // repo and tag
+		rows       []wire.SecretRow
 	}
 	var (
 		src wire.Source
@@ -224,7 +231,8 @@ func secrets(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, erro
 	err := r.Each(ctx, kube.Secrets, func(x kube.Report) error {
 		src.Reports++
 		w := owner(x.Metadata.Labels, x.Metadata.Namespace)
-		p := report{path: w.Namespace + "/" + w.Kind + "/" + w.Name, name: x.Metadata.Labels[labelName], repo: repoOf(x)}
+		p := report{path: w.Namespace + "/" + w.Kind + "/" + w.Name, name: x.Metadata.Labels[labelName],
+			image: [2]string{repoOf(x), tagOf(x.Report.Artifact.Tag, x.Report.Artifact.Digest)}}
 		for _, s := range x.Report.Secrets {
 			sev := severity(s.Severity)
 			src.Totals.Add(sev, 1)
@@ -237,24 +245,24 @@ func secrets(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, erro
 	if err != nil {
 		return nil, src, err
 	}
-	found := map[string][]wire.SecretRow{}
+	found := map[[2]string][]wire.SecretRow{}
 	for _, p := range all {
 		if latest[p.path].name != p.name {
 			continue
 		}
-		if found[p.repo] == nil {
-			found[p.repo] = []wire.SecretRow{}
+		if found[p.image] == nil {
+			found[p.image] = []wire.SecretRow{}
 		}
 		for _, s := range p.rows {
-			if !slices.ContainsFunc(found[p.repo], func(y wire.SecretRow) bool { return y.Rule == s.Rule && y.Target == s.Target }) {
-				found[p.repo] = append(found[p.repo], s)
+			if !slices.ContainsFunc(found[p.image], func(y wire.SecretRow) bool { return y.Rule == s.Rule && y.Target == s.Target }) {
+				found[p.image] = append(found[p.image], s)
 			}
 		}
 	}
 	var out []wire.Item
-	for _, repo := range slices.Sorted(maps.Keys(found)) {
-		for _, rows := range cut(found[repo]) {
-			out = append(out, wire.Item{Secrets: &wire.Secrets{Repo: repo, Rows: rows}})
+	for _, m := range slices.SortedFunc(maps.Keys(found), func(a, b [2]string) int { return slices.Compare(a[:], b[:]) }) {
+		for _, rows := range cut(found[m]) {
+			out = append(out, wire.Item{Secrets: &wire.Secrets{Repo: m[0], Tag: m[1], Rows: rows}})
 		}
 	}
 	return out, src, nil
@@ -317,6 +325,9 @@ func compliance(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, e
 				b.Controls = append(b.Controls, wire.ControlRow{ID: c.ID, Severity: sev, Title: wire.Clean(c.Name)})
 			}
 		}
+		if b.Pass+b.Fail == 0 || b.Fail > 0 && len(b.Controls) == 0 {
+			return errors.New("a compliance report does not say which controls failed")
+		}
 		out = append(out, wire.Item{Benchmark: &b})
 		return nil
 	})
@@ -334,6 +345,7 @@ func nodes(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error)
 	var out []wire.Item
 	for _, x := range bs {
 		b := wire.Benchmark{Name: "kube-bench", Node: x.Node, RunAt: x.Run, Pass: x.Totals.Pass, Fail: x.Totals.Fail, Warn: x.Totals.Warn, Controls: []wire.ControlRow{}}
+		high := src.Totals.High
 		add := func(id, status, desc string) {
 			c := wire.ControlRow{ID: id, Severity: "high", Title: wire.Clean(desc)}
 			switch status {
@@ -355,6 +367,9 @@ func nodes(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error)
 					add(y.ID, y.Status, y.Desc)
 				}
 			}
+		}
+		if !x.Ran() || b.Fail > 0 && src.Totals.High == high {
+			return nil, src, errors.New("a kube-bench result is empty, or does not say what failed")
 		}
 		out = append(out, wire.Item{Benchmark: &b})
 	}

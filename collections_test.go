@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/url"
 	"slices"
 	"strings"
@@ -46,11 +48,12 @@ func day() []wire.Item {
 	return []wire.Item{
 		img(ours, "1", "app", vuln("CVE-2026-1", "critical", "2"), vuln("CVE-2026-2", "high", "")),
 		img(theirs, "9", "thing", vuln("CVE-2026-1", "critical", "")),
-		{Secrets: &wire.Secrets{Repo: theirs, Rows: []wire.SecretRow{{Rule: "private-key", Severity: "high", Title: "Key", Target: "/etc/key"}}}},
+		{Secrets: &wire.Secrets{Repo: theirs, Tag: "9", Rows: []wire.SecretRow{{Rule: "private-key", Severity: "high", Title: "Key", Target: "/etc/key"}}}},
 		checks(wire.Config, "app", "KSV001"), checks(wire.Config, "thing"), checks(wire.Config, "huge"),
 		checks(wire.RBAC, "role", "KSV041"),
 		{Benchmark: &wire.Benchmark{Name: "cis", RunAt: time.Unix(1e9, 0), Pass: 9, Fail: 1, Controls: []wire.ControlRow{{ID: "1.1", Severity: "high", Title: "c"}}}},
 		{Benchmark: &wire.Benchmark{Name: "kube-bench", Node: "n1", RunAt: time.Unix(1e9, 0), Pass: 9, Warn: 1, Controls: []wire.ControlRow{{ID: "4.1", Severity: "low", Title: "w", Warn: true}}}},
+		{Secrets: &wire.Secrets{Repo: ours, Tag: "1", Rows: []wire.SecretRow{}}},
 	}
 }
 
@@ -204,7 +207,14 @@ func TestMissingReportIsCarried(t *testing.T) {
 	want(t, "reported again", f.store(t, two, nil), 0, 0)
 	pass(oneDay)
 	want(t, "the whole image not reported", f.store(t, day()[1:], nil), 0, 0)
+	pass(30 * oneDay)
+	want(t, "nothing was read for a month: its silence has just begun", f.store(t, day()[1:], []string{wire.Vuln}), 0, 0)
+	want(t, "seen again", f.store(t, two, nil), 0, 0)
 	pass(8 * oneDay)
+	want(t, "the first reading after a gap", f.store(t, day()[1:], nil), 0, 0)
+	pass(oneDay)
+	want(t, "within the week", f.store(t, day()[1:], nil), 0, 0)
+	pass(7 * oneDay)
 	want(t, "gone for good", f.store(t, day()[1:], nil), 0, 3)
 	if _, n, _ := f.st.images(t.Context(), imagesAll, "", nil, 10, 0); n != 1 {
 		t.Errorf("%d images", n)
@@ -246,7 +256,7 @@ func TestNewCollectionReplacesTheOpenOne(t *testing.T) {
 	if c, _ := f.st.collection(t.Context(), a.ID); c.State != colInterrupted {
 		t.Errorf("state %s", c.State)
 	}
-	if err := f.st.addPart(t.Context(), a.ID, 1, []byte(`{}`)); err != errState {
+	if err := f.st.addPart(t.Context(), a.ID, 1, []byte(`{}`), 0); err != errState {
 		t.Errorf("a part of a given up collection: %v", err)
 	}
 }
@@ -356,16 +366,16 @@ func TestCollectionLimits(t *testing.T) {
 	big := []byte(strings.Repeat("x", maxCollection/2))
 	c := begin()
 	for part, want := range []error{nil, nil, errTooBig} {
-		if err := f.st.addPart(ctx, c.ID, part+1, big); !errors.Is(err, want) {
+		if err := f.st.addPart(ctx, c.ID, part+1, big, 0); !errors.Is(err, want) {
 			t.Errorf("part %d: %v, want %v", part+1, err, want)
 		}
 	}
-	if err := f.st.addPart(ctx, c.ID, 2, big); err != nil {
+	if err := f.st.addPart(ctx, c.ID, 2, big, 0); err != nil {
 		t.Errorf("the same part again counts once: %v", err)
 	}
 	for range maxQueued {
 		c := begin()
-		if err := f.st.addPart(ctx, c.ID, 1, []byte(`{"items":[]}`)); err != nil {
+		if err := f.st.addPart(ctx, c.ID, 1, []byte(`{"items":[]}`), 0); err != nil {
 			t.Fatal(err)
 		}
 		if err := f.st.finishCollection(ctx, c.ID, wire.Finish{Parts: 1}, now); err != nil {
@@ -415,7 +425,7 @@ func TestPartsAtTheSameTime(t *testing.T) {
 	body := []byte(strings.Repeat("x", maxCollection/4))
 	errs := make(chan error)
 	for part := range 8 {
-		go func() { errs <- f.st.addPart(context.Background(), c.ID, part+1, body) }()
+		go func() { errs <- f.st.addPart(context.Background(), c.ID, part+1, body, 0) }()
 	}
 	kept := 0
 	for range 8 {
@@ -428,5 +438,239 @@ func TestPartsAtTheSameTime(t *testing.T) {
 	}
 	if kept != 4 {
 		t.Errorf("%d parts of a quarter each were kept, want 4", kept)
+	}
+}
+
+func secretsOf(repo, tag string, rules ...string) wire.Item {
+	s := &wire.Secrets{Repo: repo, Tag: tag, Rows: []wire.SecretRow{}}
+	for _, r := range rules {
+		s.Rows = append(s.Rows, wire.SecretRow{Rule: r, Severity: "high", Title: "Key", Target: "/k"})
+	}
+	return wire.Item{Secrets: s}
+}
+
+// One tag's missing report closes nothing that was found in it, although the other tag's came.
+func TestOneTagNotRead(t *testing.T) {
+	f, pass := clocked(t)
+	both := append(day(), img(ours, "old", "app", vuln("CVE-2026-7", "critical", "")), secretsOf(ours, "old", "key"))
+	f.store(t, both, nil)
+	pass(oneDay)
+	want(t, "no secrets report of a tag", f.store(t, both[:len(both)-1], nil), 0, 0)
+	pass(oneDay)
+	// the same workload uses both tags (an init container): this is no update
+	want(t, "no reports of a tag", f.store(t, day(), nil), 0, 0)
+	pass(oneDay)
+	clean := append(day(), img(ours, "old", "app"), secretsOf(ours, "old"))
+	want(t, "both read, and clean", f.store(t, clean, nil), 0, 2)
+}
+
+// What was ignored comes back to the list when it gets worse, not when it gets better.
+func TestIgnoredGetsWorse(t *testing.T) {
+	f, pass := clocked(t)
+	with := func(sev string) []wire.Item { return append(day(), img(ours, "1", "app", vuln("CVE-2026-9", sev, ""))) }
+	f.store(t, with("medium"), nil)
+	get := func() finding {
+		fs, _, err := f.st.findings(t.Context(), findingFilter{Query: "CVE-2026-9", State: stateAll}, 10, 0)
+		if err != nil || len(fs) != 1 {
+			t.Fatalf("%v %+v", err, fs)
+		}
+		return fs[0]
+	}
+	if _, err := f.st.db.Exec(f.st.q(`UPDATE findings SET ignored_at = ?, ignored_by = 'x' WHERE id = ?`), dbTime(f.s.now()), get().ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct{ sev, state string }{{"low", stateIgnored}, {"low", stateIgnored}, {"critical", stateOpen}} {
+		pass(oneDay)
+		f.store(t, with(step.sev), nil)
+		if got := get().State(); got != step.state {
+			t.Errorf("%s: %s, want %s", step.sev, got, step.state)
+		}
+	}
+}
+
+// A collection whose worker died is not stored over a newer one.
+func TestOldAfterNew(t *testing.T) {
+	f, pass := clocked(t)
+	f.store(t, day(), nil)
+	old := f.deliver(t, day(), nil)
+	pass(time.Hour)
+	want(t, "the newer one", f.store(t, append(day(), checks(wire.Config, "other", "KSV001")), nil), 1, 0)
+	c, err := f.st.processCollection(t.Context(), old, f.s.now())
+	if err != nil || c.State != colFailed || c.Error != "superseded" || c.Gone != 0 {
+		t.Fatalf("%v %+v", err, c)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM parts`); n != 0 {
+		t.Errorf("%d parts left", n)
+	}
+}
+
+func (f *fixture) count(t *testing.T, query string) (n int) {
+	t.Helper()
+	if err := f.st.db.QueryRow(query).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// A collection that lost a part is refused: what is not in it would look fixed.
+func TestLostPart(t *testing.T) {
+	f, pass := clocked(t)
+	f.store(t, day(), nil)
+	pass(8 * oneDay)
+	id := f.deliver(t, day(), nil)
+	if _, err := f.st.db.Exec(`DELETE FROM parts`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.st.processCollection(t.Context(), id, f.s.now()); !errors.Is(err, errParts) {
+		t.Fatalf("%v", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM findings WHERE gone_at IS NOT NULL OR silent_since IS NOT NULL`); n != 0 {
+		t.Errorf("%d findings touched", n)
+	}
+}
+
+// Begins, finishes and the worker at the same time, on one cluster: no queued collection ever
+// lacks a part, the queue keeps its size and nothing fails because the database was busy.
+func TestDeliveriesAtTheSameTime(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	ctx, now := context.Background(), f.s.now()
+	errs := make(chan error)
+	for range maxBegun {
+		go func() {
+			c, err := f.st.beginCollection(ctx, wire.Begin{Cluster: "gcn", StartedAt: now}, "token:t", now)
+			if err == nil {
+				err = f.st.addPart(ctx, c.ID, 1, []byte(`{"items":[]}`), 0)
+			}
+			if err == nil {
+				err = f.st.finishCollection(ctx, c.ID, wire.Finish{Parts: 1}, now)
+			}
+			errs <- err
+		}()
+	}
+	for range maxBegun {
+		if err := <-errs; err != nil && !errors.Is(err, errState) && !errors.Is(err, errBusy) && !errors.Is(err, errParts) {
+			t.Error(err)
+		}
+	}
+	queued := f.count(t, `SELECT COUNT(*) FROM collections WHERE state = 'queued'`)
+	if whole := f.count(t, `SELECT COUNT(*) FROM collections c JOIN parts p ON p.collection_id = c.id WHERE c.state = 'queued'`); queued == 0 || queued > maxQueued || whole != queued {
+		t.Fatalf("%d queued, %d of them whole", queued, whole)
+	}
+	cs, err := f.st.queryCollections(ctx, `SELECT `+collectionCols+` FROM collections WHERE state = 'queued'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cs {
+		go func() { _, err := f.st.processCollection(ctx, c.ID, now); errs <- err }()
+	}
+	for range cs {
+		if err := <-errs; err != nil {
+			t.Error(err)
+		}
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM collections WHERE state = 'queued'`); n != 0 {
+		t.Errorf("%d still queued", n)
+	}
+}
+
+func TestBeginsInADay(t *testing.T) {
+	f, pass := clocked(t)
+	begin := func() error {
+		_, err := f.st.beginCollection(t.Context(), wire.Begin{Cluster: "gcn", StartedAt: f.s.now()}, "t", f.s.now())
+		return err
+	}
+	for range maxBegun {
+		if err := begin(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := begin(); !errors.Is(err, errBusy) {
+		t.Errorf("one more: %v", err)
+	}
+	pass(25 * time.Hour)
+	if err := begin(); err != nil {
+		t.Errorf("the next day: %v", err)
+	}
+}
+
+// The largest collection taken is stored; run in a container, it shows the worker's memory limit
+// is enough (docker-compose.yml, deploy/k8s.yaml).
+func TestLargestCollection(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	ctx, now := t.Context(), f.s.now()
+	c, err := f.st.beginCollection(ctx, wire.Begin{Cluster: "gcn", StartedAt: now}, "t", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, parts, title := 0, 0, strings.Repeat("t", 150)
+	for {
+		m := img(theirs, "9", "thing")
+		for i := range 2998 {
+			v := vuln(fmt.Sprintf("CVE-2026-%d", 10000+rows+i), "high", "2")
+			v.Title = title
+			m.Image.Vulns = append(m.Image.Vulns, v)
+		}
+		p := wire.Part{Items: []wire.Item{m}}
+		if err := p.Check(); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(p)
+		if err = f.st.addPart(ctx, c.ID, parts+1, body, p.Rows()); err != nil {
+			break
+		}
+		parts, rows = parts+1, rows+p.Rows()
+	}
+	if !errors.Is(err, errTooBig) || rows != maxRows {
+		t.Fatalf("%d rows, then %v", rows, err)
+	}
+	if err := f.st.finishCollection(ctx, c.ID, wire.Finish{Parts: parts, Sources: map[string]wire.Source{wire.Vuln: {OK: true, Reports: 1}}}, now); err != nil {
+		t.Fatal(err)
+	}
+	if c, err = f.st.processCollection(ctx, c.ID, now); err != nil || c.Open != parts*2998 {
+		t.Errorf("%v: %d open", err, c.Open)
+	}
+}
+
+func TestFindingURL(t *testing.T) {
+	for ident, linked := range map[string]bool{"CVE-2026-12345": true, "GHSA-jfh8-c2jp-5v3q": true, "GHSA-x/../../evil/repo": false,
+		"CVE-/../../x": false, "CVE-2026-1234?x": false, "SUSE-SU-2026:1": false, "javascript:alert(1)": false} {
+		if got := (finding{Kind: wire.Vuln, Ident: ident}).URL(); (got != "") != linked {
+			t.Errorf("%s: %q", ident, got)
+		}
+	}
+}
+
+// A begin that arrives while the finish of the open collection is being written waits for it, and
+// takes no part of what is then queued.
+func TestBeginDuringFinish(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	ctx, now := t.Context(), f.s.now()
+	b := wire.Begin{Cluster: "gcn", StartedAt: now}
+	a, err := f.st.beginCollection(ctx, b, "t", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.st.addPart(ctx, a.ID, 1, []byte(`{"items":[]}`), 0); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := f.st.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(f.st.q(`UPDATE collections SET state = 'queued', parts = 1 WHERE id = ?`), a.ID); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { _, err := f.st.beginCollection(ctx, b, "t", now); done <- err }()
+	time.Sleep(300 * time.Millisecond) // the begin reaches the row held above
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := f.st.collection(ctx, a.ID); c.State != colQueued || f.count(t, `SELECT COUNT(*) FROM parts`) != 1 {
+		t.Errorf("%s, with %d parts", c.State, f.count(t, `SELECT COUNT(*) FROM parts`))
 	}
 }

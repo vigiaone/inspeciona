@@ -26,6 +26,7 @@ import (
 //   - findings: everything ever found (docs/decisions/0006), deleted only by upkeep, long after
 //     they are gone;
 //   - images, benchmarks: the last view of each image in use and of each benchmark;
+//   - cluster_locks: one row per cluster, held while its collections are begun or processed;
 //   - exceptions: what is expected and not worth a look.
 
 // sqliteSchema is the app's tables on SQLite. A column added later goes in a
@@ -139,6 +140,17 @@ var sqliteSchema = []string{
 		at      TEXT NOT NULL,
 		removed INTEGER NOT NULL
 	)`,
+	`CREATE TABLE IF NOT EXISTS cluster_locks (
+		cluster TEXT PRIMARY KEY,
+		n       INTEGER NOT NULL
+	)`,
+}
+
+// sqliteColumns were added after the first release (app-2 on PostgreSQL).
+var sqliteColumns = map[string][]sqlitekit.Column{
+	"parts":    {{Name: "item_rows", Add: `ALTER TABLE parts ADD COLUMN item_rows INTEGER NOT NULL DEFAULT 0`}},
+	"findings": {{Name: "silent_since", Add: `ALTER TABLE findings ADD COLUMN silent_since TEXT`}},
+	"images":   {{Name: "silent_since", Add: `ALTER TABLE images ADD COLUMN silent_since TEXT`}},
 }
 
 // pgMigrations is the same on PostgreSQL. Released migrations are never edited or reordered:
@@ -252,6 +264,14 @@ CREATE TABLE upkeep (
   at      TIMESTAMPTZ NOT NULL,
   removed INTEGER NOT NULL
 );
+`}, {Name: "app-2", SQL: `
+CREATE TABLE cluster_locks (
+  cluster TEXT PRIMARY KEY,
+  n       BIGINT NOT NULL
+);
+ALTER TABLE parts ADD COLUMN item_rows INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN silent_since TIMESTAMPTZ;
+ALTER TABLE images ADD COLUMN silent_since TIMESTAMPTZ;
 `}}
 
 // optionalSQLite and optionalPG are the tables of optional parts (report.go adds its queue).
@@ -284,6 +304,13 @@ func openStore(target string) (*store, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !isDSN(target) {
+		for table, cols := range sqliteColumns {
+			if err := sqlitekit.AddColumns(db, table, cols); err != nil {
+				return nil, errors.Join(err, db.Close())
+			}
+		}
 	}
 	return &store{db: db, jobs: &jobs.Store{DB: db}}, nil
 }

@@ -66,3 +66,12 @@ func TestBenchmarksTakeTheNewestFinishedPod(t *testing.T) {
 		t.Error("a log with no result was taken")
 	}
 }
+
+func TestParseLog(t *testing.T) {
+	good := `{"Totals":{"total_pass":3}}`
+	for log, ok := range map[string]bool{good: true, "{\"level\":\"info\"}\n" + good + "\n": true, "text\n" + good: true, `{}`: false, `{"level":"error"}`: false, "": false} {
+		if b, err := parseLog([]byte(log)); (err == nil) != ok || ok && b.Totals.Pass != 3 {
+			t.Errorf("%q: %v %+v", log, err, b)
+		}
+	}
+}

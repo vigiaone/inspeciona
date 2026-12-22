@@ -122,6 +122,7 @@ spec:
         args: [worker]
         env:
         - { name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml }
+        - { name: GOMEMLIMIT, value: 200MiB }
         envFrom:
         - secretRef: { name: inspeciona-worker }
         - secretRef: { name: inspeciona-db }

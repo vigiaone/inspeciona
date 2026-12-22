@@ -291,18 +291,22 @@ func (c *Cluster) Benchmarks(ctx context.Context) ([]Benchmark, error) {
 	return out, nil
 }
 
-// parseLog is the JSON of a kube-bench log: the whole log, or its one line that starts with {.
+// Ran says whether the benchmark checked anything: an empty result is not a clean node.
+func (b Benchmark) Ran() bool { return b.Totals.Pass+b.Totals.Fail+b.Totals.Warn > 0 }
+
+// parseLog is the JSON of a kube-bench log: the whole log, or its one line that is a result.
 func parseLog(b []byte) (Benchmark, error) {
 	var r Benchmark
-	if json.Unmarshal(b, &r) == nil {
+	if json.Unmarshal(b, &r) == nil && r.Ran() {
 		return r, nil
 	}
 	for line := range bytes.Lines(b) {
-		if bytes.HasPrefix(line, []byte("{")) && json.Unmarshal(line, &r) == nil {
+		var r Benchmark
+		if bytes.HasPrefix(line, []byte("{")) && json.Unmarshal(line, &r) == nil && r.Ran() {
 			return r, nil
 		}
 	}
-	return r, errors.New("a kube-bench log has no JSON")
+	return Benchmark{}, errors.New("a kube-bench log has no result")
 }
 
 // Dir reads <resource>.jsonl.gz and kube-bench.jsonl.gz from a folder, one report per line.
