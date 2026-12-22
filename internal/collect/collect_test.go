@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -254,5 +255,48 @@ func TestEmptyBenchmarks(t *testing.T) {
 		if res, _ := read(t, map[string][]string{kube.Compliance: {`{"metadata":{"name":"cis"},"status":` + s + `}`}}); res.Sources[wire.Compliance].OK {
 			t.Errorf("taken: %s", s)
 		}
+	}
+}
+
+// Images follow the current revision too; a report that names no object stands on its own.
+func TestOldRevisionsOfImages(t *testing.T) {
+	line := func(rs, created, tag string) string {
+		return `{` + meta("v-"+rs, "ReplicaSet", rs, created) + `,"report":{` + strings.Replace(artifact, `"tag":"1"`, `"tag":"`+tag+`"`, 1) + `,"vulnerabilities":[]}}`
+	}
+	bare := func(name, tag string) string {
+		return `{"metadata":{"name":"` + name + `","namespace":"apps","creationTimestamp":"` + d1 + `"},"report":{"artifact":{"repository":"bare","tag":"` + tag + `"},"vulnerabilities":[]}}`
+	}
+	_, by := read(t, map[string][]string{kube.Vulnerabilities: {line("web-5c65d7fbf6", d1, "1"), line("web-7c496b474c", d2, "2"), bare("a", "8"), bare("b", "9")}})
+	tags := []string{}
+	for _, it := range by[wire.Vuln] {
+		tags = append(tags, it.Image.Tag)
+	}
+	if strings.Join(tags, " ") != "8 9 2" {
+		t.Errorf("tags: %v", tags)
+	}
+}
+
+// Failures counted and not all named: the unnamed ones would look fixed.
+func TestFailuresNotNamed(t *testing.T) {
+	for _, l := range []string{`"total_pass":1,"total_fail":2},"checks":[{"id":"1","status":"FAIL"}]`, `"total_pass":1,"total_warn":1},"checks":[]`} {
+		if res, _ := read(t, map[string][]string{"kube-bench": {`{"node":"n1","Totals":{` + l + `}`}}); res.Sources[wire.Node].OK {
+			t.Errorf("taken: %s", l)
+		}
+	}
+	l := `{"metadata":{"name":"cis"},"status":{"summary":{"passCount":1,"failCount":2},"summaryReport":{"controlCheck":[{"id":"1","severity":"HIGH","totalFail":1}]}}}`
+	if res, _ := read(t, map[string][]string{kube.Compliance: {l}}); res.Sources[wire.Compliance].OK {
+		t.Error("one control named of two")
+	}
+}
+
+// What the panel would refuse even so stops its own kind only.
+func TestRefusedItemIsItsKindsProblem(t *testing.T) {
+	var ls []string
+	for i := range wire.MaxRows + 1 {
+		ls = append(ls, `{`+meta(fmt.Sprintf("v%d", i), "Pod", fmt.Sprintf("p%d", i), d1)+`,"report":{`+artifact+`,"vulnerabilities":[]}}`)
+	}
+	res, by := read(t, map[string][]string{kube.Vulnerabilities: ls, kube.ConfigAudit: {`{` + meta("c", "Pod", "p", d1) + `,"report":{"checks":[]}}`}})
+	if res.Sources[wire.Vuln].OK || len(by[wire.Vuln]) != 0 || !res.Sources[wire.Config].OK {
+		t.Errorf("%v", res.Problems)
 	}
 }

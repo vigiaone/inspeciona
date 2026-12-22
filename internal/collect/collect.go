@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/maphash"
 	"io"
 	"maps"
 	"net/http"
@@ -134,46 +135,74 @@ func owner(labels map[string]string, namespace string) wire.Workload {
 }
 
 func images(ctx context.Context, r kube.Reader, o Options) ([]wire.Item, wire.Source, error) {
+	type row struct {
+		hash     uint64 // of the vulnerability, the package and its version
+		severity string
+		listed   *wire.VulnRow
+	}
+	type report struct {
+		path, name string
+		image      wire.Image
+		used       wire.Workload
+		rows       []row
+	}
 	type image struct {
 		wire.Image
-		seen map[string]bool
+		seen map[uint64]bool
 	}
-	var src wire.Source
-	found := map[string]*image{}
+	var (
+		src  wire.Source
+		all  []report
+		seed = maphash.MakeSeed()
+	)
+	latest := revisions{}
 	err := r.Each(ctx, kube.Vulnerabilities, func(x kube.Report) error {
 		src.Reports++
 		a := x.Report.Artifact
-		repo := repoOf(x)
-		a.Tag = tagOf(a.Tag, a.Digest)
-		id := repo + "\x00" + a.Tag // the panel's identity too: a tag pushed again is the same image
-		m := found[id]
-		if m == nil {
-			m = &image{Image: wire.Image{Repo: repo, Tag: a.Tag, Digest: a.Digest, Vulns: []wire.VulnRow{},
-				OS: strings.TrimSpace(x.Report.OS.Family + " " + x.Report.OS.Name)}, seen: map[string]bool{}}
-			found[id] = m
-		}
-		if w := owner(x.Metadata.Labels, x.Metadata.Namespace); w.Kind != "" && w.Name != "" && !slices.Contains(m.Workloads, w) {
-			m.Workloads = append(m.Workloads, w)
-		}
+		p := report{used: owner(x.Metadata.Labels, x.Metadata.Namespace), image: wire.Image{Repo: repoOf(x), Tag: tagOf(a.Tag, a.Digest), Digest: a.Digest,
+			Vulns: []wire.VulnRow{}, OS: strings.TrimSpace(x.Report.OS.Family + " " + x.Report.OS.Name)}}
+		p.path, p.name = revisionOf(p.used, x)
 		for _, v := range x.Report.Vulnerabilities {
 			sev := severity(v.Severity)
 			src.Totals.Add(sev, 1)
-			k := v.ID + "\x00" + v.Resource + "\x00" + v.Installed
-			if m.seen[k] {
-				continue
+			w := row{hash: maphash.String(seed, v.ID+"\x00"+v.Resource+"\x00"+v.Installed), severity: sev}
+			if slices.Contains(o.Severities, sev) || sev == "unknown" && o.UnknownScore > 0 && v.Score >= o.UnknownScore {
+				w.listed = &wire.VulnRow{ID: v.ID, Package: v.Resource, Version: v.Installed, Fixed: v.Fixed, Severity: sev,
+					Title: wire.Clean(v.Title), OS: strings.HasPrefix(v.PURL, "pkg:deb/") || strings.HasPrefix(v.PURL, "pkg:apk/") || strings.HasPrefix(v.PURL, "pkg:rpm/")}
 			}
-			m.seen[k] = true
-			m.Counts.Add(sev, 1)
-			if !slices.Contains(o.Severities, sev) && (sev != "unknown" || o.UnknownScore <= 0 || v.Score < o.UnknownScore) {
-				continue
-			}
-			m.Vulns = append(m.Vulns, wire.VulnRow{ID: v.ID, Package: v.Resource, Version: v.Installed, Fixed: v.Fixed, Severity: sev,
-				Title: wire.Clean(v.Title), OS: strings.HasPrefix(v.PURL, "pkg:deb/") || strings.HasPrefix(v.PURL, "pkg:apk/") || strings.HasPrefix(v.PURL, "pkg:rpm/")})
+			p.rows = append(p.rows, w)
 		}
+		latest.see(p.path, p.name, x.Metadata.Created)
+		all = append(all, p)
 		return nil
 	})
 	if err != nil {
 		return nil, src, err
+	}
+	found := map[string]*image{}
+	for _, p := range all {
+		if latest[p.path].name != p.name {
+			continue
+		}
+		id := p.image.Repo + "\x00" + p.image.Tag // the panel's identity too: a tag pushed again is the same image
+		m := found[id]
+		if m == nil {
+			m = &image{Image: p.image, seen: map[uint64]bool{}}
+			found[id] = m
+		}
+		if p.used.Kind != "" && p.used.Name != "" && !slices.Contains(m.Workloads, p.used) {
+			m.Workloads = append(m.Workloads, p.used)
+		}
+		for _, v := range p.rows {
+			if m.seen[v.hash] {
+				continue
+			}
+			m.seen[v.hash] = true
+			m.Counts.Add(v.severity, 1)
+			if v.listed != nil {
+				m.Vulns = append(m.Vulns, *v.listed)
+			}
+		}
 	}
 	var out []wire.Item
 	for _, id := range slices.Sorted(maps.Keys(found)) {
@@ -215,6 +244,14 @@ func (rv revisions) see(path, name string, at time.Time) {
 	}
 }
 
+// revisionOf is the object a report is about and which revision of it.
+func revisionOf(w wire.Workload, x kube.Report) (path, name string) {
+	if w.Name == "" { // it does not say: a report on its own
+		return x.Metadata.Namespace + "/" + x.Metadata.Name, x.Metadata.Name
+	}
+	return w.Namespace + "/" + w.Kind + "/" + w.Name, x.Metadata.Labels[labelName]
+}
+
 const labelName = "trivy-operator.resource.name"
 
 func secrets(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error) {
@@ -231,8 +268,8 @@ func secrets(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, erro
 	err := r.Each(ctx, kube.Secrets, func(x kube.Report) error {
 		src.Reports++
 		w := owner(x.Metadata.Labels, x.Metadata.Namespace)
-		p := report{path: w.Namespace + "/" + w.Kind + "/" + w.Name, name: x.Metadata.Labels[labelName],
-			image: [2]string{repoOf(x), tagOf(x.Report.Artifact.Tag, x.Report.Artifact.Digest)}}
+		path, name := revisionOf(w, x)
+		p := report{path: path, name: name, image: [2]string{repoOf(x), tagOf(x.Report.Artifact.Tag, x.Report.Artifact.Digest)}}
 		for _, s := range x.Report.Secrets {
 			sev := severity(s.Severity)
 			src.Totals.Add(sev, 1)
@@ -325,8 +362,8 @@ func compliance(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, e
 				b.Controls = append(b.Controls, wire.ControlRow{ID: c.ID, Severity: sev, Title: wire.Clean(c.Name)})
 			}
 		}
-		if b.Pass+b.Fail == 0 || b.Fail > 0 && len(b.Controls) == 0 {
-			return errors.New("a compliance report does not say which controls failed")
+		if b.Pass+b.Fail == 0 || len(b.Controls) < b.Fail {
+			return errors.New("a compliance report does not name every control that failed")
 		}
 		out = append(out, wire.Item{Benchmark: &b})
 		return nil
@@ -345,7 +382,6 @@ func nodes(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error)
 	var out []wire.Item
 	for _, x := range bs {
 		b := wire.Benchmark{Name: "kube-bench", Node: x.Node, RunAt: x.Run, Pass: x.Totals.Pass, Fail: x.Totals.Fail, Warn: x.Totals.Warn, Controls: []wire.ControlRow{}}
-		high := src.Totals.High
 		add := func(id, status, desc string) {
 			c := wire.ControlRow{ID: id, Severity: "high", Title: wire.Clean(desc)}
 			switch status {
@@ -368,8 +404,14 @@ func nodes(ctx context.Context, r kube.Reader) ([]wire.Item, wire.Source, error)
 				}
 			}
 		}
-		if !x.Ran() || b.Fail > 0 && src.Totals.High == high {
-			return nil, src, errors.New("a kube-bench result is empty, or does not say what failed")
+		warned := 0
+		for _, c := range b.Controls {
+			if c.Warn {
+				warned++
+			}
+		}
+		if !x.Ran() || warned < b.Warn || len(b.Controls)-warned < b.Fail {
+			return nil, src, errors.New("a kube-bench result is empty, or does not name every check that did not pass")
 		}
 		out = append(out, wire.Item{Benchmark: &b})
 	}

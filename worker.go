@@ -146,8 +146,15 @@ func (w *worker) process(ctx context.Context, j *jobs.Job, _ jobs.Schedule) (str
 	c, err := w.st.processCollection(ctx, id, w.now())
 	if err != nil {
 		log.Printf("collection %d: %v", id, err)
-		if errors.Is(err, errParts) { // for good; anything else stays queued and is tried again (retryLost)
-			if err := w.st.failCollection(ctx, id, "parts"); err != nil {
+		code := "" // stays queued and is tried again (retryLost)
+		switch {
+		case errors.Is(err, errParts):
+			code = "parts"
+		case errors.Is(err, errFull):
+			code = "full"
+		}
+		if code != "" {
+			if err := w.st.failCollection(ctx, id, code); err != nil {
 				log.Printf("collection %d: %v", id, err)
 			}
 		}

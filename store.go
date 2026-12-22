@@ -307,7 +307,11 @@ func openStore(target string) (*store, error) {
 	}
 	if !isDSN(target) {
 		for table, cols := range sqliteColumns {
-			if err := sqlitekit.AddColumns(db, table, cols); err != nil {
+			err := sqlitekit.AddColumns(db, table, cols)
+			if err != nil { // the panel and the worker start together: the other one added it
+				err = sqlitekit.AddColumns(db, table, cols)
+			}
+			if err != nil {
 				return nil, errors.Join(err, db.Close())
 			}
 		}

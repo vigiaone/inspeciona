@@ -54,6 +54,7 @@ spec:
         image: registry.gutocarvalho.net/images/inspeciona:X.Y.Z-BUILD
         env:
         - { name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml }
+        - { name: GOMEMLIMIT, value: 100MiB }
         envFrom:
         - secretRef: { name: inspeciona-panel }
         - secretRef: { name: inspeciona-db }

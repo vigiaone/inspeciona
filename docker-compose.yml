@@ -29,6 +29,7 @@ services:
       # the directory, not the file: the app reads the file again when it changes, and a
       # mounted file keeps its old content after an atomic `mv`
       INSPECIONA_CONFIG: /config/inspeciona.yaml
+      GOMEMLIMIT: 100MiB
     volumes:
       - ./data/inspeciona:/data
       - ./config:/config:ro

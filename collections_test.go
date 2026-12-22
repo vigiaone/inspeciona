@@ -214,7 +214,13 @@ func TestMissingReportIsCarried(t *testing.T) {
 	want(t, "the first reading after a gap", f.store(t, day()[1:], nil), 0, 0)
 	pass(oneDay)
 	want(t, "within the week", f.store(t, day()[1:], nil), 0, 0)
-	pass(7 * oneDay)
+	pass(20 * oneDay)
+	want(t, "nobody read for weeks: that is no silence", f.store(t, day()[1:], nil), 0, 0)
+	for range 4 { // the gap counted for two days
+		pass(oneDay)
+		want(t, "still within the week", f.store(t, day()[1:], nil), 0, 0)
+	}
+	pass(oneDay)
 	want(t, "gone for good", f.store(t, day()[1:], nil), 0, 3)
 	if _, n, _ := f.st.images(t.Context(), imagesAll, "", nil, 10, 0); n != 1 {
 		t.Errorf("%d images", n)
@@ -672,5 +678,192 @@ func TestBeginDuringFinish(t *testing.T) {
 	}
 	if c, _ := f.st.collection(ctx, a.ID); c.State != colQueued || f.count(t, `SELECT COUNT(*) FROM parts`) != 1 {
 		t.Errorf("%s, with %d parts", c.State, f.count(t, `SELECT COUNT(*) FROM parts`))
+	}
+}
+
+// A small body that lists a lot is refused before it takes a hundred times its size.
+func TestBodyThatListsTooMuch(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	c, err := f.st.beginCollection(t.Context(), wire.Begin{Cluster: "gcn", StartedAt: f.s.now()}, "t", f.s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tok := f.token(t, scopeCollect, clusterScope("gcn"))
+	path := fmt.Sprintf("/api/v1/collections/%d/items?part=1", c.ID)
+	for body, want := range map[string]int{
+		`{"items":[` + strings.Repeat("{},", 300_000) + `{}]}`:                               413,
+		`{"items":[{"image":{"vulns":[` + strings.Repeat("null,", 200_000) + `null]}}]}`:     413,
+		`{"items":[{"image":{"os":"\\\"` + strings.Repeat(",", 100_000) + `","vulns":[]}}]}`: 422, // text, not a list
+	} {
+		if res, b := f.api("POST", path, tok, body); res.StatusCode != want {
+			t.Errorf("%.40s: %d %s, want %d", body, res.StatusCode, b, want)
+		}
+	}
+}
+
+// What a cluster keeps is bounded: one more collection is refused whole, for good.
+func TestClusterFull(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	f.store(t, day(), nil)
+	tx, err := f.st.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.st.q(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?)
+  INSERT INTO findings (cluster, key, kind, severity, resource, ident, first_seen, last_seen, opened_in, gone_at)
+  SELECT 'gcn', 'k' || i, 'VULN', 'low', 'r', 'x', (SELECT MIN(first_seen) FROM findings), (SELECT MIN(first_seen) FROM findings), 1, (SELECT MIN(first_seen) FROM findings) FROM n`), maxStored-8); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if c := f.store(t, day(), nil); c.State != colComplete {
+		t.Fatalf("at the limit: %+v", c)
+	}
+	id := f.deliver(t, append(day(), checks(wire.Config, "other", "KSV001")), nil)
+	if _, err := f.st.processCollection(t.Context(), id, f.s.now()); !errors.Is(err, errFull) {
+		t.Errorf("past it: %v", err)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM findings`); n != maxStored {
+		t.Errorf("%d stored", n)
+	}
+}
+
+// A collection read earlier but begun later (a slow collector) does not undo the newer reading,
+// and brings only what that one did not read.
+func TestReadEarlierBegunLater(t *testing.T) {
+	f, pass := clocked(t)
+	f.store(t, day(), nil)
+	pass(oneDay)
+	early := f.s.now()
+	pass(time.Hour)
+	want(t, "the later reading", f.store(t, append(day(), checks(wire.Config, "other", "KSV001"), checks(wire.RBAC, "x", "KSV9")), []string{wire.RBAC}), 1, 0)
+	pass(-time.Hour)
+	if !f.s.now().Equal(early) {
+		t.Fatal("clock")
+	}
+	c := f.store(t, append(day(), checks(wire.RBAC, "x", "KSV9")), nil)
+	want(t, "the earlier one", c, 1, 0)
+	if c.State != colPartial || !slices.Equal(c.Missing(), []string{wire.Vuln, wire.Secret, wire.Config, wire.Node, wire.Compliance}) {
+		t.Errorf("%s, missing %v", c.State, c.Missing())
+	}
+	kept, err := f.st.collection(t.Context(), c.ID)
+	if err != nil || len(kept.Missing()) != 5 {
+		t.Errorf("stored: %v %v", err, kept.Missing())
+	}
+}
+
+// Two tags of one workload, one updated and the other not read: which one was replaced is not
+// known, so nothing is over yet.
+func TestUpdateWithATagNotRead(t *testing.T) {
+	f, pass := clocked(t)
+	extra := img(ours, "init", "app", vuln("CVE-2026-7", "critical", ""))
+	f.store(t, append(day(), extra), nil)
+	pass(oneDay)
+	next := day()
+	next[0] = img(ours, "2", "app", vuln("CVE-2026-1", "critical", "2"), vuln("CVE-2026-2", "high", ""))
+	want(t, "updated, init not read", f.store(t, next, nil), 0, 0)
+	pass(oneDay)
+	want(t, "both read", f.store(t, append(next, extra), nil), 0, 0)
+}
+
+// Listing fewer severities fixes nothing, and listing them again is no news; also when the first
+// collection with the new list did not read the vulnerabilities.
+func TestListingNarrowed(t *testing.T) {
+	f, pass := clocked(t)
+	wide, narrow := collect.Options{Severities: []string{"critical", "high"}}, collect.Options{Severities: []string{"critical"}}
+	few := day()
+	few[0] = img(ours, "1", "app", vuln("CVE-2026-1", "critical", "2"))
+	f.store(t, day(), nil, wide)
+	pass(oneDay)
+	c := f.store(t, few, nil, narrow)
+	want(t, "narrowed", c, 0, 0)
+	if c.High != 4 { // the other kinds' stay
+		t.Errorf("%d high still open", c.High)
+	}
+	pass(oneDay)
+	want(t, "wider, not read", f.store(t, day(), []string{wire.Vuln}, wide), 0, 0)
+	pass(oneDay)
+	want(t, "wider", f.store(t, day(), nil, wide), 0, 0)
+	pass(oneDay)
+	want(t, "fixed", f.store(t, few, nil, wide), 0, 1)
+}
+
+// The severity of what is worse in a tag not read stays, and with it the ignore.
+func TestSeverityOfATagNotRead(t *testing.T) {
+	f, pass := clocked(t)
+	two := append(day(), img(ours, "old", "legacy", vuln("CVE-2026-2", "critical", "")))
+	f.store(t, two, nil)
+	if _, err := f.st.db.Exec(f.st.q(`UPDATE findings SET ignored_at = ? WHERE ident = 'CVE-2026-2'`), dbTime(f.s.now())); err != nil {
+		t.Fatal(err)
+	}
+	for _, items := range [][]wire.Item{day(), two} {
+		pass(oneDay)
+		f.store(t, items, nil)
+		if n := f.count(t, `SELECT COUNT(*) FROM findings WHERE ident = 'CVE-2026-2' AND severity = 'critical' AND ignored_at IS NOT NULL`); n != 1 {
+			t.Error("the severity or the ignore was lost")
+		}
+	}
+}
+
+// A finished Job's old image stays out while the running one's report is only missing.
+func TestJobWhileTheRunningTagIsNotRead(t *testing.T) {
+	f, pass := clocked(t)
+	old := img(ours, "0", "x", vuln("CVE-2020-1", "critical", "1"))
+	old.Image.Workloads = []wire.Workload{{Namespace: "apps", Kind: "CronJob", Name: "x", Job: true}}
+	f.store(t, append(day(), old), nil)
+	pass(oneDay)
+	want(t, "the running tag not read", f.store(t, append(day()[1:], old), nil), 0, 0)
+}
+
+// What was seen again starts its silence over, whatever else changed about it.
+func TestSilenceStartsOver(t *testing.T) {
+	f, pass := clocked(t)
+	changed := day()
+	changed[0] = img(ours, "1", "app", vuln("CVE-2026-1", "critical", "3"), vuln("CVE-2026-2", "high", ""))
+	f.store(t, day(), nil)
+	for _, seen := range [][]wire.Item{changed, day()} {
+		for range 6 {
+			pass(oneDay)
+			want(t, "not read", f.store(t, day()[1:], nil), 0, 0)
+		}
+		pass(oneDay)
+		want(t, "read", f.store(t, seen, nil), 0, 0)
+		if n := f.count(t, `SELECT (SELECT COUNT(*) FROM findings WHERE silent_since IS NOT NULL) + (SELECT COUNT(*) FROM images WHERE silent_since IS NOT NULL)`); n != 0 {
+			t.Errorf("%d still silent", n)
+		}
+	}
+	for range 9 {
+		pass(oneDay)
+		f.store(t, day()[1:], nil)
+	}
+	pass(oneDay)
+	want(t, "back", f.store(t, day(), nil), 2, 0)
+	pass(oneDay)
+	want(t, "not read once more", f.store(t, day()[1:], nil), 0, 0)
+}
+
+// A kind read "in full" with no report at all closes nothing.
+func TestNoReportsIsNotClean(t *testing.T) {
+	f, pass := clocked(t)
+	f.store(t, day(), nil)
+	pass(oneDay)
+	c, err := f.st.beginCollection(t.Context(), wire.Begin{Cluster: "gcn", StartedAt: f.s.now()}, "t", f.s.now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]wire.Source{}
+	for _, k := range wire.Kinds {
+		all[k] = wire.Source{OK: true}
+	}
+	if err := f.st.finishCollection(t.Context(), c.ID, wire.Finish{Sources: all}, f.s.now()); err != nil {
+		t.Fatal(err)
+	}
+	c, err = f.st.processCollection(t.Context(), c.ID, f.s.now())
+	if err != nil || c.State != colPartial || c.Gone != 0 {
+		t.Errorf("%v %+v", err, c)
+	}
+	if n := f.count(t, `SELECT COUNT(*) FROM findings WHERE silent_since IS NOT NULL`); n != 0 {
+		t.Errorf("%d silent", n)
 	}
 }

@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"fmt"
+	"gitlab.gutocarvalho.net/open/base/goweb/jobs"
 	"io"
 	"os"
 	"slices"
@@ -157,5 +160,44 @@ func TestLostJobIsRetried(t *testing.T) {
 	}
 	if c, err := f.st.collection(t.Context(), id); err != nil || c.State != colFailed {
 		t.Errorf("%v %+v", err, c)
+	}
+}
+
+// TestWorkerKeepsCollections: a stopping worker finishes the one it has, a tick queues again what
+// lost its job, and one that will never be readable is given up at once.
+func TestWorkerKeepsCollections(t *testing.T) {
+	f := newFixture(t, testClusters, "")
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	w := &worker{st: f.st, cfg: f.s.cfg, now: f.s.now, logw: io.Discard}
+	state := func(id int64) string {
+		c, err := f.st.collection(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.State + c.Error
+	}
+	id := f.deliver(t, day(), nil)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	if _, ok := w.process(stopped, &jobs.Job{Payload: fmt.Sprint(id)}, jobs.Schedule{}); !ok || state(id) != colComplete {
+		t.Errorf("stopping: %s", state(id))
+	}
+	id = f.deliver(t, day(), nil)
+	if _, err := f.st.db.Exec(`DELETE FROM jobs`); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(retryWait + time.Minute)
+	w.runner().TickOnce(t.Context())
+	if state(id) != colComplete {
+		t.Errorf("without a job: %s", state(id))
+	}
+	id = f.deliver(t, day(), nil)
+	if _, err := f.st.db.Exec(`DELETE FROM parts`); err != nil {
+		t.Fatal(err)
+	}
+	w.runner().TickOnce(t.Context())
+	if state(id) != colFailed+"parts" {
+		t.Errorf("without its parts: %s", state(id))
 	}
 }

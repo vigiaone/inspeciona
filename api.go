@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -142,13 +143,45 @@ func who(r *http.Request) string {
 	return "token"
 }
 
+// A megabyte of "{},{}," becomes a hundred in memory: what a body lists is counted before it is
+// decoded, and only a few are decoded at a time.
+const maxCommas = 60_000 // 5000 rows with every field are 40,000
+
+var decoding = make(chan struct{}, 4)
+
+// commas counts them outside strings: every element and field but the first has one before it.
+func commas(b []byte) (n int) {
+	quoted := false
+	for i := 0; i < len(b); i++ {
+		switch b[i] {
+		case '\\':
+			i++
+		case '"':
+			quoted = !quoted
+		case ',':
+			if !quoted {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // decodeBody reads one JSON object with known fields only; it answers and says false otherwise.
 func decodeBody(w http.ResponseWriter, r *http.Request, max int64, into any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, max))
-	dec.DisallowUnknownFields()
-	err := dec.Decode(into)
-	if err == nil && dec.Decode(&struct{}{}) == io.EOF {
-		return true
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if err == nil && commas(body) > maxCommas {
+		api.Error(w, http.StatusRequestEntityTooLarge, "too_large", "the body lists too much")
+		return false
+	}
+	if err == nil {
+		decoding <- struct{}{}
+		defer func() { <-decoding }()
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.DisallowUnknownFields()
+		if err = dec.Decode(into); err == nil && dec.Decode(&struct{}{}) == io.EOF {
+			return true
+		}
 	}
 	var big *http.MaxBytesError
 	if errors.As(err, &big) {

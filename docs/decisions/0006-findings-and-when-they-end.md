@@ -22,14 +22,16 @@ revisions, and unrated vulnerabilities come and go as the databases change.
   not news; so is what appears because the collector began to list more severities.
 - **Over** only when its kind was read in full: at once when its image or resource was reported
   without it; after 7 days when nothing was said about the image or resource (15 for nodes, whose
-  benchmark is weekly), counted from the first full reading that left it out: days without a
-  reading say nothing. An image with several tags in use counts as reported only when each tag
+  benchmark is weekly), counted from the first full reading that left it out and only while
+  somebody reads: a gap counts for two days at most. An image with several tags in use counts as reported only when each tag
   was (its vulnerabilities and its secrets, each by its own reports), or when the workload that
-  used the tag began to use another one.
-- **An empty result is not a clean one**: a benchmark that checked nothing, or that counts failures
-  without naming them, is a source not read.
-- **In order and whole**: a collection older than what is stored is given up (`superseded`), and
-  one with a part missing is never stored.
+  used the tag began to use another one and no other tag of its is missing.
+- **Not listed is not fixed**: when the collector lists fewer severities, theirs leave the open
+  list without counting as over, and come back without being news.
+- **An empty result is not a clean one**: a benchmark that checked nothing, or that counts more
+  failures than it names, is a source not read.
+- **In order and whole**: of a collection read before what is stored, only the kinds that one did
+  not read count (none: `superseded`), and one with a part missing is never stored.
 - **Finished Jobs** keep old images around: an image counts as in use by them only when nothing
   else runs it.
 - **Listed or counted.** Critical and high vulnerabilities are listed one by one; every severity is
@@ -42,6 +44,8 @@ revisions, and unrated vulnerabilities come and go as the databases change.
 
 ## Consequences
 
+- The tags in use are known from the vulnerability reports. In a cluster that never delivers them,
+  a secret is over as soon as any tag of its image is reported without it.
 - Two real days with no change give nothing new and nothing resolved (`TestRealDays`, run by hand
   on archived days).
 - Something removed from the cluster stays listed for up to 7 days.
