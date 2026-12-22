@@ -1,0 +1,31 @@
+{{template "head" .}}
+{{$rebuild := eq .Data.List "rebuild"}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{if $rebuild}}{{.T.rebuild_title}}{{else}}{{.T.images_title}}{{end}}</h1>
+  <p class="lede">{{if $rebuild}}{{.T.rebuild_lede}}{{else}}{{.T.images_lede}}{{end}}</p>
+</section>
+{{with .Data}}
+{{if and $rebuild (not .Own)}}<div class="card"><p>{{$.T.no_own}}</p></div>{{else}}
+{{if gt (len .Clusters) 1}}<form method="get" class="filters">{{template "clustersel" $}}<button class="secondary">{{$.T.filter}}</button></form>{{end}}
+<div class="cat"><h2>{{$.T.images_title}} · {{.Total}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Images}}
+  <table>
+    <thead><tr><th>{{$.T.col_image}}</th>{{if $rebuild}}<th>{{$.T.col_os_critical}}</th><th>{{$.T.col_os_high}}</th>{{else}}<th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.sev_medium}}</th><th>{{$.T.sev_low}}</th><th>{{$.T.sev_unknown}}</th>{{end}}<th>{{$.T.col_used_by}}</th></tr></thead>
+    <tbody>{{range .Images}}
+      <tr><td class="mono small brk wide"><a href="/findings?cluster={{.Cluster}}&amp;kind=VULN&amp;q={{.Repo}}">{{.Repo}}</a><br>{{.Tag}}{{if .OS}} · {{.OS}}{{end}}</td>
+      {{if $rebuild}}<td>{{.OSCritical}}</td><td>{{.OSHigh}}</td>{{else}}<td>{{if .Critical}}<span class="pill danger">{{.Critical}}</span>{{else}}0{{end}}</td><td>{{.High}}</td><td>{{.Medium}}</td><td>{{.Low}}</td><td>{{.Unknown}}</td>{{end}}
+      <td class="mono small brk wide">{{range $i, $w := .Workloads}}{{if lt $i 4}}{{$w}}<br>{{end}}{{end}}{{if gt (len .Workloads) 4}}{{$.T.and_more}} ({{len .Workloads}}){{end}}</td></tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{if $rebuild}}{{$.T.rebuild_empty}}{{else}}{{$.T.nothing_yet}}{{end}}</p>{{end}}
+</div>
+{{if or .Pager.Prev .Pager.Next}}<p>{{if .Pager.Prev}}<a class="btn secondary" href="?{{.Pager.Prev}}">{{$.T.prev}}</a>{{end}} {{if .Pager.Next}}<a class="btn secondary" href="?{{.Pager.Next}}">{{$.T.next}}</a>{{end}}</p>{{end}}
+{{end}}
+{{if .Unscanned}}
+<div class="cat"><h2>{{$.T.unscanned_title}} · {{len .Unscanned}}</h2><div class="rule"></div></div>
+<div class="card"><p class="small">{{$.T.unscanned_lede}}</p><ul class="mono small">{{range .Unscanned}}<li>{{.}}</li>{{end}}</ul></div>
+{{end}}
+{{end}}
+{{template "foot" .}}

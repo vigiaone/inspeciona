@@ -1,0 +1,9 @@
+.env
+panel.env
+worker.env
+inspeciona.env
+inspeciona.yaml
+/config/
+/data/
+/inspeciona
+.claude/worktrees/

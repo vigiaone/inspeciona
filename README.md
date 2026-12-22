@@ -1,0 +1,218 @@
+# inspeciona
+
+A web panel that shows how secure a Kubernetes cluster is: what is wrong, what changed since the
+last collection and what to fix first. It reads what the
+[Trivy Operator](https://github.com/aquasecurity/trivy-operator) and
+[kube-bench](https://github.com/aquasecurity/kube-bench) find; it scans nothing itself.
+
+## Contents
+
+- [How it works](#how-it-works)
+- [What it shows](#what-it-shows)
+- [Install](#install)
+- [The collector](#the-collector)
+- [API](#api)
+- [Architecture](#architecture)
+- [Testing and security](#testing-and-security)
+- [Development](#development)
+- [Metrics and logs](#metrics-and-logs)
+- [License](#license)
+
+## How it works
+
+A **collector** runs once a day inside the cluster, reads the reports with a read-only account and
+sends them over HTTPS. The **panel** (in Portuguese and English) never enters the cluster. A
+**worker** compares each collection with what was known: what appeared, what was resolved.
+
+People sign in with local accounts, or with Mastodon or OpenID Connect providers listed in the
+config file; each has a level:
+
+| Level | Sees and does |
+|---|---|
+| `viewer` | every page |
+| `editor` | ignores and reopens findings, adds and deletes exceptions |
+| `admin` | everything, and manages the local accounts (`/admin/users`) |
+
+Release notes are at `/release-notes` (and `/release-notes.json`).
+
+## What it shows
+
+| Page | What |
+|---|---|
+| Summary | each cluster as of its last collection, what appeared and what was resolved since the one before |
+| Findings | critical and high vulnerabilities, secrets inside images, bad configuration, excessive RBAC, failed CIS checks and compliance controls; by kind, severity, state or text |
+| Images | the images in use with every vulnerability counted, and the workloads that run without having been scanned |
+| To rebuild | the images you build whose OS packages have a fix: rebuilding is enough |
+| Compliance | the cluster and each node against the Kubernetes benchmarks |
+| Collections | each delivery: complete, or what could not be read |
+| Exceptions | what is expected, with the reason |
+
+What was there at the first collection is not news. A finding is over only when its source was read
+in full and no longer has it; a report that is merely missing resolves nothing for 7 days. An
+ignored finding that ends and comes back is shown again; an exception is for good
+([decision 0006](docs/decisions/0006-findings-and-when-they-end.md)).
+
+The text of a secret never leaves the cluster: only the rule and the file.
+
+## Install
+
+### 1. What you need
+
+- Docker with compose, and an address behind HTTPS for inspeciona (e.g. `inspeciona.example.org`): the
+  sign-in cookies need it.
+
+```sh
+git clone https://gitlab.gutocarvalho.net/open/vigia/inspeciona.git inspeciona && cd inspeciona
+cp .env.example .env                 # the database password, image and port (compose reads it)
+cp panel.env.example panel.env       # the panel's two secrets
+cp worker.env.example worker.env     # the worker's: none unless it reports to vigia
+mkdir -p config && cp config.example.yaml config/inspeciona.yaml
+```
+
+Fill `.env` (`openssl rand -hex 24`) and `panel.env` (two different `openssl rand -hex 32`).
+`worker.env` can stay all comments; compose needs the file to exist. On a server the same files
+sit in `/etc/inspeciona/` (`config/` holding `inspeciona.yaml`, mounted read-only at `/config`), the
+layout of [decision 0004](docs/decisions/0004-names-and-files.md).
+
+### 2. The config file
+
+Everything inspeciona does is set in `config/inspeciona.yaml` (commented in
+[`config.example.yaml`](config.example.yaml)): `base_url`, the language and look, the time zone,
+your proxy's address, and who signs in (`auth:`). Unknown keys are refused, and secrets are
+never in it: a key ending in `_env` names the variable holding the value (put it in `panel.env`,
+or `worker.env` when the worker uses it),
+a name of its own: not one of inspeciona's variables and not one another key names.
+inspeciona reads the file again every minute; a file that doesn't parse is refused and the last good
+one stays in use.
+
+The environment (`panel.env`, `worker.env`, and what `docker-compose.yml` sets) holds only
+secrets and what inspeciona needs before it can read the file: `INSPECIONA_LISTEN`, `INSPECIONA_DATA_DIR`,
+`INSPECIONA_DB`, `INSPECIONA_CONFIG`, `INSPECIONA_SECRET`, `INSPECIONA_AUTH_KEY` and the variables your `*_env` keys
+name. A
+variable that used to hold a setting (`INSPECIONA_LANG`, `INSPECIONA_FAMILY`, `INSPECIONA_BASE_URL`,
+`INSPECIONA_TRUSTED_PROXIES`, goweb's `INSPECIONA_AUTH`, `INSPECIONA_TOTP_LEVEL`...) stops inspeciona at start with
+a message naming the key to use instead ([decision 0003](docs/decisions/0003-env-only-secrets.md)).
+
+### 3. Start
+
+```sh
+docker compose up -d
+docker compose logs inspeciona            # "inspeciona X listening on :8080"
+curl -s http://127.0.0.1:8080/healthz
+curl -s http://127.0.0.1:8080/readyz     # "not ready" while the database is down
+docker compose exec inspeciona /inspeciona user add ana admin   # prints a password; admins set up TOTP
+```
+
+Point your reverse proxy at `127.0.0.1:8080`, open `base_url` and sign in.
+
+### On Kubernetes
+
+This is for running the panel itself there; the collector is [below](#the-collector).
+[`deploy/k8s.yaml`](deploy/k8s.yaml) has the panel and the worker with their probes: `startupProbe`
+and `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`. Its first lines list the ConfigMap
+and the Secrets it expects. One replica of the panel, while the accounts and tokens are files in `/data`.
+
+### Upgrading
+
+In production pin the immutable `X.Y.Z-BUILD` tag in `.env` (`INSPECIONA_IMAGE`); to upgrade, change
+it to the new release (see [CHANGELOG](CHANGELOG.md)) and run
+`docker compose pull && docker compose up -d`. inspeciona migrates its tables at start.
+
+## The collector
+
+Name the cluster in the panel's `clusters`, then make a token that can only deliver, and only for it:
+
+```sh
+docker compose exec inspeciona /inspeciona token add main --days 365 --scope collections:write --scope cluster:main
+```
+
+Put it in a Secret and apply [`deploy/collector.yaml`](deploy/collector.yaml), with your address
+and the cluster's name in its ConfigMap. To see what it would send, without sending:
+`inspeciona collect --dry-run`. If a web application firewall is in front of the panel, it has to
+let the body of `POST /api/v1/collections/{id}/items` through: the descriptions of vulnerabilities
+look like attacks ([decision 0005](docs/decisions/0005-the-collector-delivers.md)).
+
+## API
+
+Everything the panel shows is under `/api/v1`, on goweb's API standard. The contract is at
+`/api/v1/openapi.json` and explained on `/api-docs`.
+
+**Tokens.** Signed in, make a read token on `/api-docs` (1, 7 or 30 days). A token that writes is
+made on the server, printed once:
+
+```sh
+docker compose exec inspeciona /inspeciona token add my-script --days 30 --scope read --scope findings:write
+docker compose exec inspeciona /inspeciona token list
+docker compose exec inspeciona /inspeciona token revoke <id>
+```
+
+| Route | Needs | What |
+|---|---|---|
+| `GET /api/v1/health` | token | database, worker, collections and config file |
+| `GET /api/v1/summary` | token | each cluster: counts, what appeared, what was resolved |
+| `GET /api/v1/findings` | token | by `cluster`, `state`, `kind`, `severity`, `q`, `fixable`, `new`, `opened_in`, `gone_in` |
+| `GET /api/v1/images` | token | the images in use; `list=rebuild` for ours with a fix |
+| `GET /api/v1/benchmarks`, `/collections`, `/exceptions` | token | the other pages |
+| `POST`, `DELETE /api/v1/findings/{id}/ignore` | `findings:write` | ignore a finding, open it again |
+| `POST /api/v1/collections`, `.../{id}/items`, `.../{id}/finish` | `collections:write` and `cluster:<name>` | the collector's delivery |
+
+```sh
+curl -s -H "Authorization: Bearer $TOKEN" "https://inspeciona.example.org/api/v1/findings?severity=critical&fixable=1"
+```
+
+## Architecture
+
+```
+cluster: inspeciona collect (CronJob) ──HTTPS, collections:write──▶ reverse proxy ──▶ API
+browser ──HTTPS──▶ reverse proxy ──▶ inspeciona (panel + API) ──▶ PostgreSQL (or a SQLite file)
+                                     inspeciona worker ──────────▶ same database (queue, findings, upkeep)
+config/inspeciona.yaml ──▶ both, at /config/inspeciona.yaml (read again every minute)
+```
+
+Go, one static binary, server-rendered pages without inline code, shared code from
+[goweb](https://gitlab.gutocarvalho.net/open/base/goweb) (sign-in, API, tokens, jobs, config,
+database) and the look from [open/base/ui](https://gitlab.gutocarvalho.net/open/base/ui).
+
+**Where data lives.** The database holds the collections, the findings, the images, the
+exceptions, the worker's schedule and queue, and the last good copy of the config file. The data directory (`/data`) holds the local
+accounts (`users.json`), the API tokens (`tokens.json`, hashed) and the sessions ended by
+sign-out (`sessions.json`). Why the config is one file: [decision 0002](docs/decisions/0002-yaml-first-config.md); why the environment holds only secrets: [0003](docs/decisions/0003-env-only-secrets.md); the names of the files and folders: [0004](docs/decisions/0004-names-and-files.md). What is over is deleted after `retention_days`.
+
+**Reporting to vigia** (optional, off by default): with `vigia_central` in the config file the
+worker sends what the app collects to the family's central platform, outbound only (its token,
+`VIGIA_CENTRAL_TOKEN`, in `worker.env`); with
+`panel: false` the installation is headless. See `report.go`.
+
+## Testing and security
+
+GitLab CI runs on every push: `go vet`, a `gofmt` check, the tests on SQLite and again on
+PostgreSQL, govulncheck, and the shared security stage (betterleaks, govulncheck and trivy block;
+gosec, semgrep, hadolint, yamllint, shellcheck and poutine inform). The image is published only
+from `main`. The tests run the real routes, templates and sign-in: security headers on every
+response and no inline code in any page, sign-in and CSRF on the forms, tokens and scopes on the
+API, the contract against the routes, the config file's reloading and last good copy, what a
+collection opens and resolves, the collector against a fake API server, and accounts that take their tokens with them when removed.
+
+The image is distroless, runs as nonroot with a read-only filesystem and no capabilities.
+
+Report a vulnerability to contato@gutocarvalho.net, not in a public issue.
+
+## Development
+
+[AGENTS.md](AGENTS.md) is the guide for changing inspeciona, by hand or with a coding agent: the
+commands, a map of the code and the rules a change must keep, with the tests that guard each one.
+Costly choices are in [docs/decisions/](docs/decisions/).
+
+## Metrics and logs
+
+With `metrics.listen` set in `inspeciona.yaml` (`127.0.0.1:9090`; in a container `":9090"`), the panel answers `GET /metrics` on that port, in the Prometheus text
+format: `http_requests_total` and `http_request_duration_seconds` by route pattern,
+`app_health_status` (each check of `/api/v1/health`: 0 ok, 1 degraded, 2 down),
+`app_health_last_ok_timestamp_seconds`, `app_info`. It asks for no token: publish the port on
+127.0.0.1 only and never forward it from the reverse proxy.
+
+The log is one JSON object per line on stderr, plain text on a terminal.
+
+## License
+
+MIT. See [LICENSE](LICENSE).

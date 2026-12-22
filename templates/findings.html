@@ -1,0 +1,50 @@
+{{template "head" .}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{.T.findings_title}}</h1>
+  <p class="lede">{{.T.findings_lede}}</p>
+</section>
+{{with .Data}}
+<form method="get" action="/findings" class="filters">
+  <label>{{$.T.f_cluster}} <select name="cluster"><option value="">{{$.T.all}}</option>{{range .Clusters}}<option value="{{.Name}}"{{if eq .Name $.Data.Filter.Cluster}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
+  <label>{{$.T.f_kind}} <select name="kind"><option value="">{{$.T.all}}</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Data.Filter.Kind}} selected{{end}}>{{index $.T (print "kind_" .)}}</option>{{end}}</select></label>
+  <label>{{$.T.f_severity}} <select name="severity"><option value="">{{$.T.all}}</option>{{range .Severities}}<option value="{{.}}"{{if eq . $.Data.Filter.Severity}} selected{{end}}>{{index $.T (print "sev_" .)}}</option>{{end}}</select></label>
+  <label>{{$.T.f_state}} <select name="state">{{range .States}}<option value="{{.}}"{{if eq . $.Data.Filter.State}} selected{{end}}>{{index $.T (print "fs_" .)}}</option>{{end}}</select></label>
+  <label>{{$.T.f_query}} <input name="q" value="{{.Filter.Query}}" maxlength="200" placeholder="CVE-…" autocomplete="off" spellcheck="false"></label>
+  <label><input type="checkbox" name="fixable" value="1"{{if .Filter.Fixable}} checked{{end}}> {{$.T.f_fixable}}</label>
+  <label><input type="checkbox" name="new" value="1"{{if .Filter.New}} checked{{end}}> {{$.T.f_new}}</label>
+  <button class="secondary">{{$.T.filter}}</button>
+</form>
+{{if .Done}}<p role="status"><span class="pill ok">{{index $.T .Done}}</span></p>{{end}}
+{{if or .Filter.OpenedIn .Filter.GoneIn}}<p class="small">{{if .Filter.OpenedIn}}{{$.T.only_opened}}{{else}}{{$.T.only_gone}}{{end}}</p>{{end}}
+<div class="cat"><h2>{{$.T.findings_title}} · {{.Total}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Findings}}
+  <table>
+    <thead><tr><th>{{$.T.f_severity}}</th><th>{{$.T.col_what}}</th><th>{{$.T.col_where}}</th><th>{{$.T.col_first}}</th><th>{{$.T.f_state}}</th>{{if $.Editor}}<th><span class="sr">{{$.T.col_actions}}</span></th>{{end}}</tr></thead>
+    <tbody>{{range .Findings}}
+      <tr>
+        <td><span class="pill {{sev .Severity}}">{{index $.T (print "sev_" .Severity)}}</span></td>
+        <td class="small brk wide"><span class="mono">{{if .URL}}<a href="{{.URL}}" rel="noopener noreferrer">{{.Ident}}</a>{{else}}{{.Ident}}{{end}}</span>{{if .Package}} · <span class="mono">{{.Package}}{{if .Version}} {{.Version}}{{end}}</span>{{end}}{{if .Fixed}} → <span class="mono">{{.Fixed}}</span>{{end}}{{if .Title}}<br>{{.Title}}{{end}}</td>
+        <td class="mono small brk wide">{{.Resource}}<br><span class="small">{{.Cluster}} · {{index $.T (print "kind_" .Kind)}}</span></td>
+        <td class="small when">{{when .FirstSeen $.TZ $.Lang}}{{if .Baseline}}<br><span class="pill">{{$.T.baseline}}</span>{{end}}</td>
+        <td class="small">{{index $.T (print "fs_" .State)}}{{if .IgnoredBy}}<br><span class="mono">{{.IgnoredBy}}</span>{{end}}</td>
+        {{if $.Editor}}<td class="actions">
+          {{if eq .State "open" "excepted"}}<form method="post" action="/findings/{{.ID}}/ignore" class="inline">{{$.CSRF}}<input type="hidden" name="back" value="{{$.Data.Back}}"><button class="secondary">{{$.T.ignore}}</button></form>{{end}}
+          {{if eq .State "ignored"}}<form method="post" action="/findings/{{.ID}}/reopen" class="inline">{{$.CSRF}}<input type="hidden" name="back" value="{{$.Data.Back}}"><button class="secondary">{{$.T.reopen}}</button></form>{{end}}
+          {{if eq .State "open"}}<details><summary>{{$.T.except}}</summary><form method="post" action="/findings/{{.ID}}/except">{{$.CSRF}}<input type="hidden" name="back" value="{{$.Data.Back}}"><input name="reason" maxlength="300" placeholder="{{$.T.reason}}" required autocomplete="off" aria-label="{{$.T.reason}}"><button class="secondary">{{$.T.save}}</button></form></details>{{end}}
+        </td>{{end}}
+      </tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{$.T.findings_empty}}</p>{{end}}
+</div>
+{{if or .Pager.Prev .Pager.Next}}<p>{{if .Pager.Prev}}<a class="btn secondary" href="/findings?{{.Pager.Prev}}">{{$.T.prev}}</a>{{end}} {{if .Pager.Next}}<a class="btn secondary" href="/findings?{{.Pager.Next}}">{{$.T.next}}</a>{{end}}</p>{{end}}
+<dl class="legend">
+  <div><dt><span class="pill warn">{{$.T.sev_unknown}}</span></dt><dd>{{$.T.legend_unknown}}</dd></div>
+  <div><dt><span class="pill">{{$.T.baseline}}</span></dt><dd>{{$.T.legend_baseline}}</dd></div>
+  <div><dt>{{$.T.ignore}}</dt><dd>{{$.T.legend_ignore}}</dd></div>
+  <div><dt>{{$.T.except}}</dt><dd>{{$.T.legend_except}}</dd></div>
+</dl>
+{{end}}
+{{template "foot" .}}

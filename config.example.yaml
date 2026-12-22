@@ -1,0 +1,83 @@
+# inspeciona.yaml — every setting of inspeciona in one file (docs/decisions/0002, 0003). Copy it to
+# config/inspeciona.yaml; compose mounts config/ at /config and sets INSPECIONA_CONFIG=/config/inspeciona.yaml
+# (docs/decisions/0004). Unknown keys are refused. Secrets are never here: a key ending in _env
+# names the variable that holds the value, one of its own (not INSPECIONA_DB, INSPECIONA_SECRET or another
+# of inspeciona's, not one another key names). The environment holds only INSPECIONA_LISTEN,
+# INSPECIONA_DATA_DIR, INSPECIONA_DB, INSPECIONA_CONFIG and the secrets (panel.env.example, worker.env.example);
+# a variable that used to hold a setting (INSPECIONA_LANG, INSPECIONA_BASE_URL...) refuses the start.
+#
+# The app reads the file again every minute. lang, clusters and own_images change at once; the rest
+# waits for a restart (the log says so). A file that doesn't parse is refused and the last good
+# one stays in use, across restarts too (kept in the database).
+
+# The public address, https (the sign-in cookies are Secure). Required for the panel.
+base_url: https://inspeciona.example.org
+
+# When the browser asks for neither pt nor en.
+lang: en
+
+# The look: bolha (yellow, the community's tools) or gcn (red, gutocarvalho.net). VISUAL.md.
+family: gcn
+
+# Dates on the pages, and where the worker's default schedule counts its hours.
+timezone: America/Sao_Paulo
+
+# The reverse proxy's addresses, so the rate limits (sign-in, API tokens) see the real client.
+# Under docker compose the app sees the proxy through the docker bridge, not 127.0.0.1.
+trusted_proxies: [172.16.0.0/12]
+
+# The clusters this panel takes collections from. The name is in the database: renaming it starts
+# a new history. A collection of a cluster that is not here is refused.
+clusters:
+  - name: main
+
+# The images we build ourselves: "To rebuild" lists the ones whose OS packages have a fix.
+# A registry and a path, ending in /.
+own_images: []
+#  - registry.example.com/images/
+
+retention_days: 365     # how long what is over (gone findings, old collections) is kept
+stale_hours: 30         # without a collection for this long, the health is degraded
+
+# Only for `inspeciona collect`, which runs inside the cluster with a file of its own: the panel
+# needs none of this, and the collector needs nothing of the above.
+# collect:
+#   url: https://inspeciona.example
+#   cluster: main                    # its name in the panel's file
+#   token_env: INSPECIONA_COLLECT_TOKEN   # holds a token made with --scope collections:write
+#   severities: [critical, high]     # listed one by one; every severity is counted
+#   unknown_score: 0                 # 9: also list unrated vulnerabilities from this CVSS score up (they
+#                                    # come and go every day as the databases change)
+#   kube_bench: {namespace: security, selector: app=kube-bench, container: ""}
+
+# Sign-in (goweb auth). Without this section: local accounts only, TOTP for admins.
+# Any number of Mastodon instances and OIDC providers, at most one local; see goweb's README,
+# "Several providers (YAML)". INSPECIONA_SECRET and INSPECIONA_AUTH_KEY stay in the environment.
+# The providers live here, in this file (0002), not in a separate auth.yaml: 0004's providers
+# file is for apps that keep goweb's file apart from their settings.
+auth:
+  session_ttl: 4h
+  providers:
+    - id: local
+      type: local
+      label: Local account
+      totp_level: admin   # viewer | editor | admin (TOTP from that level up) | off
+    # - id: bolha
+    #   type: mastodon
+    #   label: bolha.us
+    #   instance: https://bolha.us
+    #   client_id_env: INSPECIONA_BOLHA_CLIENT_ID
+    #   client_secret_env: INSPECIONA_BOLHA_CLIENT_SECRET
+    #   roles: {Owner: admin, Moderator: editor}
+
+# /metrics for Prometheus, on a port of its own (off when left out), the panel's alone. It asks
+# for no token: publish it on 127.0.0.1 only, never through the reverse proxy. Changes on restart.
+# metrics:
+#   listen: 127.0.0.1:9090   # in a container ":9090", with the port published on 127.0.0.1
+
+# Reporting to vigia, the central platform (report.go; off without vigia_central).
+# vigia_central:
+#   url: https://central.example
+#   token_env: VIGIA_CENTRAL_TOKEN   # the variable's name; it must start with VIGIA_CENTRAL_
+# panel: false                       # headless: no panel; run only `inspeciona worker`
+# instance: main                     # which installation, for the platform (default: host name)

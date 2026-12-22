@@ -1,0 +1,81 @@
+# The collector: once a day it reads this cluster's security reports and sends them to the panel
+# (docs/decisions/0005). It needs the Trivy Operator, and kube-bench for the nodes. An example, to
+# copy into the repository that deploys.
+#
+# It expects a Secret `inspeciona-collect` with the key `token`:
+#   inspeciona token add <cluster> --days 365 --scope collections:write --scope cluster:<cluster>     # on the panel's server
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: inspeciona-collect, namespace: security}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: inspeciona-collect}
+rules:
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: [vulnerabilityreports, exposedsecretreports, configauditreports, rbacassessmentreports, clusterrbacassessmentreports, clustercompliancereports]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: inspeciona-collect}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: inspeciona-collect}
+subjects: [{kind: ServiceAccount, name: inspeciona-collect, namespace: security}]
+---
+# kube-bench's results are the logs of its pods, in this namespace only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: inspeciona-collect, namespace: security}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: inspeciona-collect, namespace: security}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: inspeciona-collect}
+subjects: [{kind: ServiceAccount, name: inspeciona-collect, namespace: security}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: inspeciona-collect, namespace: security}
+data:
+  inspeciona.yaml: |
+    collect:
+      url: https://inspeciona.example.org
+      cluster: main
+      token_env: INSPECIONA_COLLECT_TOKEN
+      kube_bench: {namespace: security, selector: app=kube-bench}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: {name: inspeciona-collect, namespace: security}
+spec:
+  schedule: "40 5 * * *"
+  timeZone: America/Sao_Paulo
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 900
+      template:
+        metadata: {labels: {app: inspeciona-collect}}
+        spec:
+          serviceAccountName: inspeciona-collect
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
+          containers:
+            - name: collect
+              image: registry.gutocarvalho.net/images/inspeciona:0.1.0   # pin X.Y.Z-BUILD
+              args: [collect]
+              env:
+                - {name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml}
+                - name: INSPECIONA_COLLECT_TOKEN
+                  valueFrom: {secretKeyRef: {name: inspeciona-collect, key: token}}
+              volumeMounts: [{name: config, mountPath: /config, readOnly: true}]
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: {drop: [ALL]}}
+              resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {memory: 256Mi}}
+          volumes: [{name: config, configMap: {name: inspeciona-collect}}]

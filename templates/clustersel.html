@@ -1,0 +1,1 @@
+{{define "clustersel"}}<label>{{.T.f_cluster}} <select name="cluster"><option value="">{{.T.all}}</option>{{$c := .Data.Cluster}}{{range .Data.Clusters}}<option value="{{.Name}}"{{if eq .Name $c}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>{{end}}

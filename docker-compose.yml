@@ -1,0 +1,88 @@
+# inspeciona with everything it needs on one host: PostgreSQL, the panel and the worker (the same
+# image). Step by step: README > Install.
+#
+#   cp .env.example .env                  # compose's: database password, image, host port
+#   cp panel.env.example panel.env        # the panel's secrets
+#   cp worker.env.example worker.env      # the worker's secrets (none unless it reports)
+#   mkdir -p config && cp config.example.yaml config/inspeciona.yaml   # every setting
+#   docker compose up -d
+#
+# Put the panel behind your HTTPS reverse proxy (127.0.0.1:${INSPECIONA_PORT:-8080}); the worker
+# has no port. PostgreSQL creates inspeciona's role and database on first boot (an empty ./data/postgres).
+x-hardening: &hardening
+  read_only: true
+  tmpfs: ["/tmp:size=16m"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  inspeciona:
+    <<: *hardening
+    image: ${INSPECIONA_IMAGE:-registry.gutocarvalho.net/images/inspeciona:latest}
+    # build: .              # to build from this checkout instead of pulling the image
+    container_name: inspeciona
+    env_file: panel.env
+    environment:
+      INSPECIONA_DB: postgres://inspeciona:${INSPECIONA_DB_PASSWORD:?set INSPECIONA_DB_PASSWORD in .env}@postgres:5432/inspeciona?sslmode=disable
+      INSPECIONA_DATA_DIR: /data             # local accounts, API tokens, revoked sessions
+      # the directory, not the file: the app reads the file again when it changes, and a
+      # mounted file keeps its old content after an atomic `mv`
+      INSPECIONA_CONFIG: /config/inspeciona.yaml
+    volumes:
+      - ./data/inspeciona:/data
+      - ./config:/config:ro
+    mem_limit: 256m  # a collection is put together in memory (at most 8 MiB of it)
+    ports:
+      - "127.0.0.1:${INSPECIONA_PORT:-8080}:8080"
+      # - "127.0.0.1:9090:9090"   # /metrics, with metrics.listen in the YAML; never a public address
+    depends_on:
+      inspeciona-data: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+
+  inspeciona-worker:
+    <<: *hardening
+    image: ${INSPECIONA_IMAGE:-registry.gutocarvalho.net/images/inspeciona:latest}
+    container_name: inspeciona-worker
+    command: ["worker"]
+    stop_grace_period: 2m  # let a running job finish
+    healthcheck:
+      disable: true  # no server here (unless headless, report.go); the collections page shows its pulse
+    env_file: worker.env   # its own secrets, never a share of the panel's (VIGIA_CENTRAL_TOKEN)
+    environment:
+      INSPECIONA_DB: postgres://inspeciona:${INSPECIONA_DB_PASSWORD}@postgres:5432/inspeciona?sslmode=disable
+      INSPECIONA_CONFIG: /config/inspeciona.yaml
+    volumes:
+      - ./config:/config:ro
+    mem_limit: 128m
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  # gives ./data/inspeciona to the user the image runs as (nonroot, 65532), once per start
+  inspeciona-data:
+    image: busybox:1.38
+    command: ["chown", "65532:65532", "/data"]
+    volumes:
+      - ./data/inspeciona:/data
+    restart: "no"
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: inspeciona
+      POSTGRES_DB: inspeciona
+      POSTGRES_PASSWORD: ${INSPECIONA_DB_PASSWORD}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inspeciona -d inspeciona"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+networks:
+  default:
+    name: inspeciona

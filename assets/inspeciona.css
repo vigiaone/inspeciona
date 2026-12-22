@@ -1,0 +1,43 @@
+/* inspeciona's own rules, on top of style.css (open/base/ui, never edited here). */
+form.inline{display:inline}
+.field{margin:0 0 12px}
+.field label{display:block;font-family:var(--mono);font-size:.7rem;letter-spacing:.1em;text-transform:uppercase;color:var(--text-dim);margin:0 0 6px}
+.field input,.field select{width:100%;box-sizing:border-box;font:inherit}
+.row{display:flex;gap:16px;flex-wrap:wrap}
+.row .field{flex:1 1 200px}
+.filters{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin:0 0 16px}
+.filters label{font-size:.85rem;color:var(--text-dim)}
+/* long names in a table cell; never on .wrap, which is the whole page */
+.brk{overflow-wrap:anywhere;word-break:break-word}
+.pre{white-space:pre-line}
+.when{white-space:nowrap}
+td,.tile .val{font-variant-numeric:tabular-nums}
+/* read by a screen reader only: the heading of a column of buttons */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.bad{color:var(--warn)}
+/* a column of names keeps a readable width: on a phone the table scrolls inside its card */
+.wide{min-width:15em}
+.card{overflow-x:auto}
+td.actions{min-width:8em}
+td.actions button{padding:4px 12px;font-size:.8rem}
+td.actions input{width:12em;font:inherit;font-size:.85rem;padding:6px 10px;margin:6px 0}
+td.actions summary{cursor:pointer;font-size:.8rem;color:var(--text-dim);margin-top:8px}
+.tiles+.card{margin-top:16px}
+/* the tiles' numbers are links: underlined only under the mouse */
+.tile .val a{text-decoration:none}
+.tile .val a:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.tile .val a.danger{color:var(--danger)}
+/* a label that is a link: the pill says so, no underline */
+a.pill{text-decoration:none}
+a.pill:hover{background:var(--surface-2)}
+/* a card holding text or a form, not a table */
+.card>p,.card>form{margin:0;padding:16px 20px}
+.card>p+p{padding-top:0}
+/* the header: the app's own links on the first line, the sections on the second */
+.toplinks{flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.toplinks .toggle,.sections .toggle{white-space:nowrap}
+.toplinks .who{max-width:15em;overflow:hidden;text-overflow:ellipsis}
+.sections{display:flex;flex-wrap:wrap;gap:4px;padding:0 0 12px;border-bottom:1px solid var(--border)}
+.sections .toggle{border-color:transparent;background:none}
+.sections .toggle:hover{color:var(--text)}
+.sections .toggle[aria-current]{border-color:var(--accent);background:var(--accent-soft);color:var(--text)}

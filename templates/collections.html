@@ -1,0 +1,41 @@
+{{template "head" .}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{.T.collections_title}}</h1>
+  <p class="lede">{{.T.collections_lede}}</p>
+</section>
+{{with .Data}}
+<div class="tiles"><div class="tile"><div class="lab">{{$.T.worker_seen}}</div><div class="val small">{{when .WorkerSeen $.TZ $.Lang}}</div></div></div>
+<div class="cat"><h2>{{$.T.collections_title}} · {{.Total}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Collections}}
+  <table>
+    <thead><tr><th>{{$.T.f_cluster}}</th><th>{{$.T.col_when}}</th><th>{{$.T.f_state}}</th><th>{{$.T.w_images}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.tile_appeared}}</th><th>{{$.T.tile_resolved}}</th><th>{{$.T.col_by}}</th></tr></thead>
+    <tbody>{{range .Collections}}
+      <tr><td>{{.Cluster}}{{if .Seed}} <span class="pill">{{$.T.first_collection}}</span>{{end}}</td><td class="small when">{{when .Started $.TZ $.Lang}}</td>
+      <td><span class="pill {{if eq .State "complete"}}ok{{else if eq .State "failed"}}danger{{else if eq .State "partial" "interrupted"}}warn{{else}}info{{end}}">{{index $.T (print "state_" .State)}}</span>{{if eq .State "partial"}}<br><span class="small">{{$.T.not_read}}: {{range .Missing}}{{index $.T (print "kind_" .)}} {{end}}</span>{{end}}</td>
+      <td>{{.Images}}</td><td>{{.Critical}}</td><td>{{.High}}</td><td>{{.New}}</td><td>{{.Gone}}</td><td class="mono small brk">{{.By}}{{if .Collector}}<br>{{.Collector}}{{end}}</td></tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{$.T.nothing_yet}}</p>{{end}}
+</div>
+{{if or .Pager.Prev .Pager.Next}}<p>{{if .Pager.Prev}}<a class="btn secondary" href="?{{.Pager.Prev}}">{{$.T.prev}}</a>{{end}} {{if .Pager.Next}}<a class="btn secondary" href="?{{.Pager.Next}}">{{$.T.next}}</a>{{end}}</p>{{end}}
+<div class="cat"><h2>{{$.T.jobs_title}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Jobs}}
+  <table>
+    <thead><tr><th>{{$.T.col_job}}</th><th>{{$.T.f_state}}</th><th>{{$.T.col_when}}</th><th>{{$.T.col_result}}</th></tr></thead>
+    <tbody>{{range .Jobs}}
+      <tr><td class="mono small">{{.Kind}}{{if .Payload}} · {{.Payload}}{{end}}</td><td><span class="pill {{if eq .State "done"}}ok{{else if eq .State "failed"}}danger{{else}}info{{end}}">{{.State}}</span></td><td class="small when">{{when .RunAt $.TZ $.Lang}}</td><td class="small pre">{{.Result}}</td></tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{$.T.nothing_yet}}</p>{{end}}
+</div>
+<dl class="legend">
+  <div><dt><span class="pill ok">{{$.T.state_complete}}</span></dt><dd>{{$.T.legend_complete}}</dd></div>
+  <div><dt><span class="pill warn">{{$.T.state_partial}}</span></dt><dd>{{$.T.legend_partial}}</dd></div>
+  <div><dt><span class="pill warn">{{$.T.state_interrupted}}</span></dt><dd>{{$.T.legend_interrupted}}</dd></div>
+  <div><dt><span class="pill danger">{{$.T.state_failed}}</span></dt><dd>{{$.T.legend_failed}}</dd></div>
+</dl>
+{{end}}
+{{template "foot" .}}

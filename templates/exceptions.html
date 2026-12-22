@@ -1,0 +1,37 @@
+{{template "head" .}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{.T.exceptions_title}}</h1>
+  <p class="lede">{{.T.exceptions_lede}}</p>
+</section>
+{{with .Data}}
+{{if $.Editor}}
+<div class="card">
+  <form method="post" action="/exceptions">{{$.CSRF}}
+    <div class="row">
+      <div class="field"><label for="cluster">{{$.T.f_cluster}}</label><select id="cluster" name="cluster"><option value="">{{$.T.all}}</option>{{range .Clusters}}<option value="{{.Name}}"{{if eq .Name $.Data.Form.Cluster}} selected{{end}}>{{.Name}}</option>{{end}}</select></div>
+      <div class="field"><label for="kind">{{$.T.f_kind}}</label><select id="kind" name="kind"><option value="">{{$.T.all}}</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Data.Form.Kind}} selected{{end}}>{{index $.T (print "kind_" .)}}</option>{{end}}</select></div>
+    </div>
+    <div class="field"><label for="resource">{{$.T.exc_resource}}</label><input id="resource" name="resource" value="{{.Form.Resource}}" maxlength="400" placeholder="registry.example.com/images/…" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="ident">{{$.T.exc_ident}}</label><input id="ident" name="ident" value="{{.Form.Ident}}" maxlength="400" placeholder="CVE-…" autocomplete="off" spellcheck="false"></div>
+    <div class="field"><label for="reason">{{$.T.reason}}</label><input id="reason" name="reason" value="{{.Form.Reason}}" maxlength="300" required autocomplete="off"></div>
+    {{if .Error}}<p class="small bad" role="alert">{{index $.T .Error}}</p>{{end}}
+    <button>{{$.T.exc_add}}</button>
+  </form>
+</div>
+{{end}}
+<div class="cat"><h2>{{$.T.exceptions_title}} · {{len .Exceptions}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Exceptions}}
+  <table>
+    <thead><tr><th>{{$.T.f_cluster}}</th><th>{{$.T.col_where}}</th><th>{{$.T.col_what}}</th><th>{{$.T.col_kind}}</th><th>{{$.T.reason}}</th><th>{{$.T.col_by}}</th>{{if $.Editor}}<th><span class="sr">{{$.T.col_actions}}</span></th>{{end}}</tr></thead>
+    <tbody>{{range .Exceptions}}
+      <tr><td class="small">{{if .Cluster}}{{.Cluster}}{{else}}{{$.T.all}}{{end}}</td><td class="mono small brk">{{if .Resource}}{{.Resource}}{{else}}{{$.T.all}}{{end}}{{if .Key}}<br><span class="pill">{{$.T.exc_one}}</span>{{end}}</td>
+      <td class="mono small brk">{{if .Ident}}{{.Ident}}{{else}}{{$.T.all}}{{end}}</td><td class="small">{{if .Kind}}{{index $.T (print "kind_" .Kind)}}{{else}}{{$.T.all}}{{end}}</td><td class="small brk">{{.Reason}}</td><td class="mono small">{{.CreatedBy}}<br>{{when .CreatedAt $.TZ $.Lang}}</td>
+      {{if $.Editor}}<td><form method="post" action="/exceptions/{{.ID}}/delete" class="inline">{{$.CSRF}}<button class="secondary">{{$.T.delete}}</button></form></td>{{end}}</tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{$.T.exceptions_empty}}</p>{{end}}
+</div>
+{{end}}
+{{template "foot" .}}

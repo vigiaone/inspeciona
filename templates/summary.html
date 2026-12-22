@@ -1,0 +1,55 @@
+{{template "head" .}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{.T.summary_title}}</h1>
+  <p class="lede">{{.T.summary_lede}}</p>
+</section>
+{{with .Data}}
+{{if not .Clusters}}<div class="card"><p>{{$.T.no_clusters}}</p></div>{{end}}
+{{range .Clusters}}{{$name := .Name}}{{$last := .Last}}
+<div class="cat"><h2>{{.Name}}</h2><div class="rule"></div></div>
+{{if not .Last.ID}}<div class="card"><p>{{$.T.never_collected}}</p></div>{{else}}
+<div class="tiles">
+  <div class="tile"><div class="lab">{{$.T.sev_critical}}</div><div class="val">{{with index .Count.BySeverity "critical"}}<a class="danger" href="/findings?cluster={{$name}}&amp;severity=critical">{{.}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.sev_high}}</div><div class="val">{{with index .Count.BySeverity "high"}}<a href="/findings?cluster={{$name}}&amp;severity=high">{{.}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.tile_appeared}}</div><div class="val">{{if .Last.New}}<a href="/findings?cluster={{$name}}&amp;state=all&amp;opened_in={{.Last.ID}}">{{.Last.New}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.tile_resolved}}</div><div class="val">{{if .Last.Gone}}<a href="/findings?cluster={{$name}}&amp;state=gone&amp;gone_in={{.Last.ID}}">{{.Last.Gone}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.tile_rebuild}}</div><div class="val">{{if .Rebuild}}<a href="/rebuild?cluster={{$name}}">{{.Rebuild}}</a>{{else}}0{{end}}</div></div>
+</div>
+<div class="card">
+  <p class="small">{{$.T.last_collection}}: {{when .Last.Finished $.TZ $.Lang}} · <span class="pill {{if eq .Last.State "complete"}}ok{{else}}warn{{end}}">{{index $.T (print "state_" .Last.State)}}</span> · {{.Last.Images}} {{$.T.w_images}}{{if .Last.Seed}} · {{$.T.first_collection}}{{end}}{{if .Late}} · <span class="pill danger">{{$.T.late}}</span>{{end}}</p>
+  {{if eq .Last.State "partial"}}<p class="small">{{$.T.not_read}}: {{range .Last.Missing}}{{index $.T (print "kind_" .)}} {{end}}</p>{{end}}
+  <table>
+    <thead><tr><th>{{$.T.col_kind}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.sev_medium}}</th><th>{{$.T.sev_low}}</th><th>{{$.T.sev_unknown}}</th></tr></thead>
+    <tbody>{{$count := .Count}}{{range $k := .Kinds}}{{$n := index $count.ByKind $k}}
+      <tr><td><a href="/findings?cluster={{$name}}&amp;kind={{$k}}">{{index $.T (print "kind_" $k)}}</a></td><td>{{index $n "critical"}}</td><td>{{index $n "high"}}</td><td>{{if and (eq $k "VULN") (not (index $n "medium"))}}–{{else}}{{index $n "medium"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "low"))}}–{{else}}{{index $n "low"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "unknown"))}}–{{else}}{{index $n "unknown"}}{{end}}</td></tr>
+    {{end}}</tbody>
+  </table>
+  <p class="small">– {{$.T.not_listed}} <a href="/images?cluster={{$name}}">{{$.T.nav_images}}</a>.</p>
+</div>
+{{if or .Appeared .Resolved}}
+<div class="cat"><h2>{{$.T.changes_title}}</h2><div class="rule"></div></div>
+<div class="card">
+  <table>
+    <thead><tr><th><span class="sr">{{$.T.col_change}}</span></th><th>{{$.T.col_where}}</th><th>{{$.T.col_findings}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.col_fixable}}</th></tr></thead>
+    <tbody>
+    {{range .Appeared}}<tr><td><span class="pill warn">{{$.T.appeared}}</span></td><td class="mono small brk"><a href="/findings?cluster={{$name}}&amp;state=all&amp;opened_in={{$last.ID}}&amp;q={{.Resource}}">{{.Resource}}</a></td><td>{{.Findings}}</td><td>{{.Critical}}</td><td>{{.Fixable}}</td></tr>{{end}}
+    {{range .Resolved}}<tr><td><span class="pill ok">{{$.T.resolved}}</span></td><td class="mono small brk"><a href="/findings?cluster={{$name}}&amp;state=gone&amp;gone_in={{$last.ID}}&amp;q={{.Resource}}">{{.Resource}}</a></td><td>{{.Findings}}</td><td>{{.Critical}}</td><td>{{.Fixable}}</td></tr>{{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+{{if gt (len .History) 1}}
+<div class="cat"><h2>{{$.T.history_title}}</h2><div class="rule"></div></div>
+<div class="card">
+  <table>
+    <thead><tr><th>{{$.T.col_when}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.tile_appeared}}</th><th>{{$.T.tile_resolved}}</th></tr></thead>
+    <tbody>{{range .History}}<tr><td class="small when">{{when .Finished $.TZ $.Lang}}</td><td>{{.Critical}}</td><td>{{.High}}</td><td>{{.New}}</td><td>{{.Gone}}</td></tr>{{end}}</tbody>
+  </table>
+</div>
+{{end}}
+{{end}}
+{{end}}
+{{if .Others}}<p class="small">{{$.T.clusters_gone}}: {{range .Others}}<span class="mono">{{.}}</span> {{end}}</p>{{end}}
+{{end}}
+{{template "foot" .}}

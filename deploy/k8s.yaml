@@ -1,0 +1,153 @@
+# inspeciona on Kubernetes: the panel, the worker, and how the kubelet asks after them. An example to
+# copy into the repository that deploys (there the image is pinned to X.Y.Z-BUILD). Not in here:
+# the namespace, PostgreSQL, the route (Ingress or HTTPRoute) and the NetworkPolicy.
+#
+# Before it, in the same namespace:
+#   ConfigMap inspeciona-config    inspeciona.yaml (config.example.yaml; trusted_proxies = the pod network)
+#   Secret    inspeciona-panel     INSPECIONA_SECRET, INSPECIONA_AUTH_KEY and what the panel's *_env keys name
+#   Secret    inspeciona-worker    the worker's own secrets; may be empty (worker.env.example)
+#   Secret    inspeciona-db        INSPECIONA_DB, the postgres:// DSN (not SQLite: two pods share it)
+#   Secret    regcred         only when the registry asks for a login
+#
+# The three probes (goweb decision 0020):
+#   startupProbe    /livez   up to 60 s to connect and migrate; the other two wait for it
+#   readinessProbe  /readyz  the database answers and the pod is not stopping: gets requests or not
+#   livenessProbe   /livez   the process answers. Never /readyz here: a database that is down
+#                            would restart every pod, and a restart does not bring it back
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inspeciona
+  labels: { app: inspeciona }
+spec:
+  # One: the local accounts, API tokens and revoked sessions are files in /data. More replicas
+  # only when they are in the database; then RollingUpdate, and a PodDisruptionBudget.
+  replicas: 1
+  strategy: { type: Recreate } # two pods never write /data at once
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: inspeciona }
+  template:
+    metadata:
+      labels: { app: inspeciona }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 30 # the app takes up to 25 s: 5 unready, 20 for the requests in flight
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: inspeciona
+        image: registry.gutocarvalho.net/images/inspeciona:X.Y.Z-BUILD
+        env:
+        - { name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml }
+        - { name: INSPECIONA_DATA_DIR, value: /data }
+        envFrom:
+        - secretRef: { name: inspeciona-panel }
+        - secretRef: { name: inspeciona-db }
+        ports:
+        - { name: http, containerPort: 8080 }
+        startupProbe:
+          httpGet: { path: /livez, port: http }
+          periodSeconds: 2
+          timeoutSeconds: 2
+          failureThreshold: 30
+        readinessProbe:
+          httpGet: { path: /readyz, port: http }
+          periodSeconds: 5
+          timeoutSeconds: 3 # /readyz gives its checks 2 s
+          failureThreshold: 3
+        livenessProbe:
+          httpGet: { path: /livez, port: http }
+          periodSeconds: 20
+          timeoutSeconds: 3
+          failureThreshold: 3
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { memory: 128Mi }
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+        volumeMounts:
+        - { name: config, mountPath: /config, readOnly: true } # the folder, not subPath: the app sees a changed file
+        - { name: data, mountPath: /data }
+        - { name: tmp, mountPath: /tmp }
+      volumes:
+      - name: config
+        configMap: { name: inspeciona-config }
+      - name: data
+        persistentVolumeClaim: { claimName: inspeciona-data }
+      - name: tmp
+        emptyDir: { sizeLimit: 16Mi }
+---
+# No probes: it has no server. Its pulse is on the runs page and in /api/v1/health.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inspeciona-worker
+  labels: { app: inspeciona-worker }
+spec:
+  replicas: 1
+  strategy: { type: Recreate } # the old one ends its job before the new one starts
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: inspeciona-worker }
+  template:
+    metadata:
+      labels: { app: inspeciona-worker }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120 # let a running job finish
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      imagePullSecrets:
+      - name: regcred
+      containers:
+      - name: inspeciona-worker
+        image: registry.gutocarvalho.net/images/inspeciona:X.Y.Z-BUILD
+        args: [worker]
+        env:
+        - { name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml }
+        envFrom:
+        - secretRef: { name: inspeciona-worker }
+        - secretRef: { name: inspeciona-db }
+        resources:
+          requests: { cpu: 10m, memory: 32Mi }
+          limits: { memory: 256Mi } # a collection is put together in memory (at most 8 MiB of it)
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities: { drop: [ALL] }
+        volumeMounts:
+        - { name: config, mountPath: /config, readOnly: true }
+        - { name: tmp, mountPath: /tmp }
+      volumes:
+      - name: config
+        configMap: { name: inspeciona-config }
+      - name: tmp
+        emptyDir: { sizeLimit: 16Mi }
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: inspeciona-data }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: { storage: 100Mi }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inspeciona }
+spec:
+  selector: { app: inspeciona }
+  ports:
+  - { name: http, port: 80, targetPort: http }
