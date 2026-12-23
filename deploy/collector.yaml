@@ -69,7 +69,7 @@ spec:
           securityContext: {runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: {type: RuntimeDefault}}
           containers:
             - name: collect
-              image: registry.gutocarvalho.net/images/inspeciona:0.2.2   # pin X.Y.Z-BUILD
+              image: registry.gutocarvalho.net/images/inspeciona:0.3.0   # pin X.Y.Z-BUILD
               args: [collect]
               env:
                 - {name: INSPECIONA_CONFIG, value: /config/inspeciona.yaml}

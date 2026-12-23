@@ -154,7 +154,7 @@ func (w *worker) process(ctx context.Context, j *jobs.Job, _ jobs.Schedule) (str
 			code = "full"
 		}
 		if code != "" {
-			if err := w.st.failCollection(ctx, id, code); err != nil {
+			if err := w.st.failCollection(ctx, id, code, w.now()); err != nil {
 				log.Printf("collection %d: %v", id, err)
 			}
 		}
@@ -164,13 +164,18 @@ func (w *worker) process(ctx context.Context, j *jobs.Job, _ jobs.Schedule) (str
 	return c.describe(), true
 }
 
+// config is the settings in force: the file's last good copy.
+func (w *worker) config() fileConfig {
+	if w.rl == nil {
+		return w.cfg
+	}
+	cfg, _ := w.rl.Current()
+	return cfg
+}
+
 // upkeep deletes what is past retention_days and gives up collections that never finished.
 func (w *worker) upkeep(ctx context.Context, _ *jobs.Job, _ jobs.Schedule) (string, bool) {
-	cfg := w.cfg
-	if w.rl != nil {
-		cfg, _ = w.rl.Current()
-	}
-	n, err := w.st.upkeep(ctx, time.Duration(cfg.RetentionDays)*24*time.Hour, w.now())
+	n, err := w.st.upkeep(ctx, time.Duration(w.config().RetentionDays)*24*time.Hour, w.now())
 	if err != nil {
 		log.Printf("upkeep: %v", err)
 		return "database error (see the worker's log)", false

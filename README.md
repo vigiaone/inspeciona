@@ -199,8 +199,9 @@ sign-out (`sessions.json`). With `INSPECIONA_AUTH_DB` they are in the
 database instead. Why the config is one file: [decision 0002](docs/decisions/0002-yaml-first-config.md); why the environment holds only secrets: [0003](docs/decisions/0003-env-only-secrets.md); the names of the files and folders: [0004](docs/decisions/0004-names-and-files.md). What is over is deleted after `retention_days`.
 
 **Reporting to vigia** (optional, off by default): with `vigia_central` in the config file the
-worker sends what the app collects to the family's central platform, outbound only (its token,
-`VIGIA_CENTRAL_TOKEN`, in `worker.env`); with
+worker sends a summary of each cluster to the family's central platform after a collection,
+outbound only (its token, `VIGIA_CENTRAL_TOKEN`, in `worker.env`). Counts only: never an image, a
+workload or a CVE ([decision 0008](docs/decisions/0008-reporting-to-vigia.md)). With
 `panel: false` the installation is headless. See `report.go`.
 
 ## Testing and security

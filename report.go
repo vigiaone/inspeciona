@@ -15,11 +15,12 @@ package main
 // (report.KindRastreiaFinding, report.RegistraRound...), agreed with the platform. To report,
 // add the component's kinds there first, then queue items in the same transaction as the change
 // they describe: rep.Store.Enqueue(ctx, tx, report.Item{Kind: ..., Key: ..., At: ..., Data: ...}).
-// The template queues nothing: the wiring is here, inert until configured.
+// Here: reportCluster, after each collection (decision 0008).
 
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -43,6 +44,9 @@ func init() {
 	})
 	panelChecks = append(panelChecks, refuseHeadlessPanel)
 	workerStarts = append(workerStarts, func(ctx context.Context, w *worker, listen string) error {
+		if w.cfg.VigiaCentral.Enabled() {
+			w.st.queueCluster = w.reportCluster // queued here, sent by the reporter below
+		}
 		return startReporting(ctx, w.cfg, w.st.db, listen, w.pulse)
 	})
 }
@@ -121,6 +125,42 @@ func startReporting(ctx context.Context, c fileConfig, db *sql.DB, listen string
 		}
 	}()
 	return nil
+}
+
+// reportCluster is the store's queueCluster: after each collection, the cluster's summary (goweb
+// report.InspecionaCluster, keyed by the cluster's name in the file) in the collection's
+// transaction. Counts only: which image or workload is vulnerable, and to what, never leaves this
+// installation; the platform links to the panel for it (decision 0008).
+func (w *worker) reportCluster(ctx context.Context, tx *sql.Tx, c collection) error {
+	counts, err := w.st.countsOn(ctx, tx)
+	if err != nil {
+		return err
+	}
+	r := report.InspecionaCluster{At: c.Finished.UTC(), State: c.State, FirstCollection: c.Seed,
+		Unscanned: len(c.Unscanned), Appeared: c.New, Resolved: c.Gone}
+	if c.State == colPartial {
+		r.NotRead = c.Missing()
+	}
+	if n := counts[c.Cluster]; n != nil {
+		r.Open, r.New, r.ByKind = n.Open, n.New, n.ByKind
+	}
+	one := func(into *int, cond string, args ...any) error {
+		return tx.QueryRowContext(ctx, w.st.q(`SELECT COUNT(*) FROM images WHERE cluster = ? AND gone_at IS NULL`+cond), append([]any{c.Cluster}, args...)...).Scan(into)
+	}
+	if err := one(&r.Images, ""); err != nil {
+		return err
+	}
+	if own := w.config().OwnImages; len(own) > 0 {
+		cond, args := rebuildCond(own)
+		if err := one(&r.Rebuild, ` AND `+cond, args...); err != nil {
+			return err
+		}
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	return (&report.Store{DB: w.st.db}).Enqueue(ctx, tx, report.Item{Kind: report.KindInspecionaCluster, Key: c.Cluster, At: r.At, Data: data})
 }
 
 // pulse is the worker's own check for the headless health: alive within three ticks.

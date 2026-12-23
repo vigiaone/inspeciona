@@ -794,7 +794,18 @@ func (s *store) processCollection(ctx context.Context, id int64, now time.Time) 
 	if _, err := tx.ExecContext(ctx, q(`DELETE FROM parts WHERE collection_id = ?`), id); err != nil {
 		return c, err
 	}
+	if err := s.queued(ctx, tx, c); err != nil {
+		return c, err
+	}
 	return c, tx.Commit()
+}
+
+// queued hands a collection to queueCluster, in tx; nothing when reporting is off.
+func (s *store) queued(ctx context.Context, tx *sql.Tx, c collection) error {
+	if s.queueCluster == nil {
+		return nil
+	}
+	return s.queueCluster(ctx, tx, c)
 }
 
 // each reads a whole result before the transaction writes: SQLite has one connection, so a
@@ -1040,7 +1051,7 @@ func (s *store) retryLost(ctx context.Context, now time.Time) error {
 	}
 	for _, l := range ls {
 		if l.failed >= 3 {
-			err = s.failCollection(ctx, l.id, "store")
+			err = s.failCollection(ctx, l.id, "store", now)
 		} else if err = s.jobs.EnqueueWith(jobProcess, fmt.Sprintf("%s@%d@%d", jobProcess, l.id, now.Unix()), fmt.Sprint(l.id), "worker", now, now); errors.Is(err, jobs.ErrQueued) {
 			err = nil
 		}
@@ -1052,9 +1063,28 @@ func (s *store) retryLost(ctx context.Context, now time.Time) error {
 }
 
 // failCollection marks one the worker could not store.
-func (s *store) failCollection(ctx context.Context, id int64, code string) error {
-	_, err := s.db.ExecContext(ctx, s.q(`UPDATE collections SET state = 'failed', error = ? WHERE id = ? AND state = 'queued'`), code, id)
-	return err
+func (s *store) failCollection(ctx context.Context, id int64, code string, now time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() // #nosec G104 -- after Commit it is a no-op
+	res, err := tx.ExecContext(ctx, s.q(`UPDATE collections SET state = 'failed', error = ? WHERE id = ? AND state = 'queued'`), code, id)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return err
+	}
+	c, err := scanCollection(tx.QueryRowContext(ctx, s.q(`SELECT `+collectionCols+` FROM collections WHERE id = ?`), id))
+	if err != nil {
+		return err
+	}
+	c.Finished = now
+	if err := s.queued(ctx, tx, c); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // upkeep gives up the collections that never finished and deletes what has been over for longer

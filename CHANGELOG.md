@@ -3,6 +3,12 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.3.0 — 2026-12-22
+
+- Reporting to vigia (optional, `vigia_central` in the config file): after each collection the
+  worker sends the cluster's summary. Counts only: no image, workload or CVE leaves the
+  installation (decision 0008).
+
 ## 0.2.2 — 2026-12-22
 
 From a security review before the first installation:

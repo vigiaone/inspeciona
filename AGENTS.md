@@ -61,7 +61,7 @@ go run . worker                              # the jobs
 | `deploy/collector.yaml` | the collector's CronJob and its read-only roles, to copy into the repository that deploys the cluster |
 | `deploy/k8s.yaml` | the example for Kubernetes: panel, worker, the three probes (rule 21), to copy into the repository that deploys |
 | `.gitlab-ci.yml` | shared security stage + tests on both databases + image build on `main` |
-| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database) |
+| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database; 0008: only counts go to vigia) |
 
 ## Rules a change must keep
 

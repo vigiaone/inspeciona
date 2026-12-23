@@ -48,11 +48,9 @@ func (s *store) images(ctx context.Context, list, cluster string, own []string, 
 		if len(own) == 0 {
 			return []image{}, 0, nil
 		}
-		var ors []string
-		for _, p := range own {
-			ors, args = append(ors, `substr(repo, 1, length(?)) = ?`), append(args, p, p)
-		}
-		cond += ` AND os_critical + os_high > 0 AND (` + strings.Join(ors, " OR ") + `)`
+		var more string
+		more, args = rebuildCond(own)
+		cond += ` AND ` + more
 		order = `os_critical DESC, os_high DESC, repo, tag`
 	default:
 		return nil, 0, fmt.Errorf("no image list %q", list)
@@ -86,6 +84,18 @@ func (s *store) images(ctx context.Context, list, cluster string, own []string, 
 		out = append(out, m)
 	}
 	return out, total, rows.Err()
+}
+
+// rebuildCond picks our own images (own, not empty) that a rebuild would fix.
+func rebuildCond(own []string) (string, []any) {
+	var (
+		ors  []string
+		args []any
+	)
+	for _, p := range own {
+		ors, args = append(ors, `substr(repo, 1, length(?)) = ?`), append(args, p, p)
+	}
+	return `os_critical + os_high > 0 AND (` + strings.Join(ors, " OR ") + `)`, args
 }
 
 // benchmark is one row of benchmarks: a compliance report (Node empty) or a node's CIS run.
