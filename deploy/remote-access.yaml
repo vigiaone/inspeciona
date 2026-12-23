@@ -1,0 +1,44 @@
+# Access for a collector that runs somewhere else (docs/decisions/0009): applied in the cluster to
+# be read, it makes an account that reads the security reports and kube-bench's pods, and nothing
+# else, with a token that does not expire. README > One collector for several clusters turns it into
+# a kubeconfig. Deleting the Secret ends the access.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: inspeciona-collect, namespace: security}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: inspeciona-collect}
+rules:
+  - apiGroups: ["aquasecurity.github.io"]
+    resources: [vulnerabilityreports, exposedsecretreports, configauditreports, rbacassessmentreports, clusterrbacassessmentreports, clustercompliancereports]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: {name: inspeciona-collect}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: inspeciona-collect}
+subjects: [{kind: ServiceAccount, name: inspeciona-collect, namespace: security}]
+---
+# kube-bench's results are the logs of its pods, in this namespace only
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: inspeciona-collect, namespace: security}
+rules:
+  - apiGroups: [""]
+    resources: [pods, pods/log]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: inspeciona-collect, namespace: security}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: inspeciona-collect}
+subjects: [{kind: ServiceAccount, name: inspeciona-collect, namespace: security}]
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: inspeciona-collect-access
+  namespace: security
+  annotations: {kubernetes.io/service-account.name: inspeciona-collect}
+type: kubernetes.io/service-account-token

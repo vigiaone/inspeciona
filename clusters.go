@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -18,22 +19,66 @@ type clusterConfig struct {
 	Name string `yaml:"name"` // in the database and in the scope of its collector's token: renaming it starts a new history
 }
 
-// collectConfig is the "collect:" section, read only by `inspeciona collect`, inside the cluster.
+// kubeBench is where a cluster runs kube-bench.
+type kubeBench struct {
+	Namespace string `yaml:"namespace"`
+	Selector  string `yaml:"selector"`
+	Container string `yaml:"container"`
+}
+
+// targetConfig is one cluster a collector reads. Without a kubeconfig it is the one the collector
+// runs in. The access stays with the collector: the panel's file has none (docs/decisions/0009).
+type targetConfig struct {
+	Name       string     `yaml:"name"`       // its name in the panel's file
+	Kubeconfig string     `yaml:"kubeconfig"` // the path of a kubeconfig file
+	Context    string     `yaml:"context"`    // a context of it; default: its current-context
+	TokenEnv   string     `yaml:"token_env"`  // default: collect.token_env
+	KubeBench  *kubeBench `yaml:"kube_bench"` // default: collect.kube_bench
+}
+
+// collectConfig is the "collect:" section, read only by `inspeciona collect`.
 // The panel and the collector are the same program with a file each (docs/decisions/0005).
 type collectConfig struct {
-	URL      string `yaml:"url"`       // the panel's address
-	Cluster  string `yaml:"cluster"`   // this cluster's name in the panel's file
-	TokenEnv string `yaml:"token_env"` // the variable with a token holding only collections:write
+	URL     string `yaml:"url"`     // the panel's address
+	Cluster string `yaml:"cluster"` // the name, in the panel's file, of the cluster the collector runs in
+	// Clusters, instead of Cluster: one collector for several
+	Clusters []targetConfig `yaml:"clusters"`
+	TokenEnv string         `yaml:"token_env"` // the variable with a token holding only collections:write
 	// Severities whose vulnerabilities are listed one by one; the rest is only counted
 	Severities []string `yaml:"severities"`
 	// UnknownScore lists an unrated vulnerability from this CVSS score up (0: none). They come and
 	// go every day as the vulnerability databases change, so they are off unless asked for.
-	UnknownScore float64 `yaml:"unknown_score"`
-	KubeBench    struct {
-		Namespace string `yaml:"namespace"`
-		Selector  string `yaml:"selector"`
-		Container string `yaml:"container"`
-	} `yaml:"kube_bench"`
+	UnknownScore float64   `yaml:"unknown_score"`
+	KubeBench    kubeBench `yaml:"kube_bench"`
+}
+
+// targets are the clusters to read, in the file's order, with the defaults filled in.
+func (c collectConfig) targets() []targetConfig {
+	if len(c.Clusters) == 0 {
+		return []targetConfig{{Name: c.Cluster, TokenEnv: c.TokenEnv, KubeBench: &c.KubeBench}}
+	}
+	out := slices.Clone(c.Clusters)
+	for i := range out {
+		if out[i].TokenEnv == "" {
+			out[i].TokenEnv = c.TokenEnv
+		}
+		kb := c.KubeBench
+		if o := out[i].KubeBench; o != nil {
+			kb = *o
+			kb.fill()
+		}
+		out[i].KubeBench = &kb
+	}
+	return out
+}
+
+func (k *kubeBench) fill() {
+	if k.Namespace == "" {
+		k.Namespace = "security"
+	}
+	if k.Selector == "" {
+		k.Selector = "app=kube-bench"
+	}
 }
 
 // clusterName fits in a token's scope (cluster:<name>, goweb auth.ValidScope).
@@ -76,12 +121,7 @@ func (c *collectConfig) fill() error {
 	if c.Severities == nil {
 		c.Severities = []string{"critical", "high"}
 	}
-	if c.KubeBench.Namespace == "" {
-		c.KubeBench.Namespace = "security"
-	}
-	if c.KubeBench.Selector == "" {
-		c.KubeBench.Selector = "app=kube-bench"
-	}
+	c.KubeBench.fill()
 	for _, s := range c.Severities {
 		if !slices.Contains(wire.Severities, s) {
 			return errors.New("collect.severities: critical, high, medium, low, unknown")
@@ -90,17 +130,49 @@ func (c *collectConfig) fill() error {
 	if c.UnknownScore < 0 || c.UnknownScore > 10 {
 		return errors.New("collect.unknown_score is 0 to 10")
 	}
-	if c.URL == "" && c.Cluster == "" && c.TokenEnv == "" {
+	if c.URL == "" && c.Cluster == "" && c.TokenEnv == "" && c.Clusters == nil {
 		return nil
 	}
 	if c.URL = strings.TrimRight(c.URL, "/"); !safeURL(c.URL) {
 		return errors.New("collect.url must be an https URL (http only to this machine)")
+	}
+	if c.Clusters != nil {
+		return c.checkTargets()
 	}
 	if !clusterName.MatchString(c.Cluster) {
 		return errors.New("collect.cluster: a letter, then a-z, 0-9 and -, up to 31")
 	}
 	if c.TokenEnv == "" {
 		return errors.New("collect.token_env names the variable holding the token")
+	}
+	return nil
+}
+
+func (c *collectConfig) checkTargets() error {
+	if c.Cluster != "" || len(c.Clusters) == 0 {
+		return errors.New("collect has either cluster (the one it runs in) or a list of clusters")
+	}
+	names, access := map[string]bool{}, map[[2]string]string{}
+	for i, t := range c.targets() {
+		at := fmt.Sprintf("collect.clusters[%d]", i)
+		switch {
+		case !clusterName.MatchString(t.Name):
+			return errors.New(at + ".name: a letter, then a-z, 0-9 and -, up to 31")
+		case names[t.Name]:
+			return fmt.Errorf("collect.clusters: %q is there twice", t.Name)
+		case t.Kubeconfig != "" && !filepath.IsAbs(t.Kubeconfig):
+			return errors.New(at + ".kubeconfig: the whole path of the file, from /")
+		case t.Context != "" && t.Kubeconfig == "":
+			return errors.New(at + ".context goes with a kubeconfig")
+		case t.TokenEnv == "":
+			return errors.New(at + ".token_env (or collect.token_env) names the variable holding the panel's token")
+		}
+		// the same cluster under two names would be two histories of one thing
+		k := [2]string{t.Kubeconfig, t.Context}
+		if other, ok := access[k]; ok {
+			return fmt.Errorf("collect.clusters: %q and %q are the same cluster", other, t.Name)
+		}
+		names[t.Name], access[k] = true, t.Name
 	}
 	return nil
 }

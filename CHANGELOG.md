@@ -3,6 +3,13 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.4.0 — 2026-12-23
+
+- One collector can read several clusters: `collect.clusters` in its file, each with a kubeconfig.
+  One collector per cluster still works, with the same file as before. The panel holds no access
+  to any cluster (decision 0009).
+- `inspeciona collect --cluster <name>` reads only one of them.
+
 ## 0.3.0 — 2026-12-22
 
 - Reporting to vigia (optional, `vigia_central` in the config file): after each collection the

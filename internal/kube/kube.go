@@ -1,6 +1,6 @@
 // Package kube reads what the Trivy Operator and kube-bench left in the cluster: the operator's
 // reports (custom resources) and the log of each node's latest kube-bench pod. GET only, with the
-// pod's own service account. Dir reads the same from files, for tests and for looking at an
+// pod's own service account or, for another cluster, a kubeconfig. Dir reads the same from files, for tests and for looking at an
 // archived day.
 package kube
 
@@ -144,6 +144,7 @@ const (
 type Cluster struct {
 	URL       string
 	Client    *http.Client
+	Token     string // a kubeconfig's; else TokenFile
 	TokenFile string // read on each request: the kubelet renews it
 	// where kube-bench runs
 	Namespace, Selector, Container string
@@ -165,8 +166,7 @@ func InCluster(namespace, selector, container string) (*Cluster, error) {
 	}
 	return &Cluster{URL: "https://" + net.JoinHostPort(host, port), TokenFile: saDir + "/token",
 		Namespace: namespace, Selector: selector, Container: container,
-		Client: &http.Client{Timeout: 2 * time.Minute, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}},
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+		Client: client(&tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12})}, nil
 }
 
 // errStatus is an answer that is not 200.
@@ -179,12 +179,16 @@ func (c *Cluster) get(ctx context.Context, path string, limit int64) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
-	if c.TokenFile != "" {
+	token := c.Token
+	if token == "" && c.TokenFile != "" {
 		tok, err := os.ReadFile(c.TokenFile)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(tok)))
+		token = strings.TrimSpace(string(tok))
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	res, err := c.Client.Do(req)
 	if err != nil {

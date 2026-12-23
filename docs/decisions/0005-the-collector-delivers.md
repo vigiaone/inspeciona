@@ -2,6 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-22
+- Completed by: [0009](0009-one-collector-several-clusters.md) (one collector for several clusters)
 
 ## Context
 

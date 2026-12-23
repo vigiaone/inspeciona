@@ -39,7 +39,7 @@ own_images: []
 retention_days: 365     # how long what is over (gone findings, old collections) is kept
 stale_hours: 30         # without a collection for this long, the health is degraded
 
-# Only for `inspeciona collect`, which runs inside the cluster with a file of its own: the panel
+# Only for `inspeciona collect`, which runs in a cluster with a file of its own: the panel
 # needs none of this, and the collector needs nothing of the above.
 # collect:
 #   url: https://inspeciona.example
@@ -49,6 +49,13 @@ stale_hours: 30         # without a collection for this long, the health is degr
 #   unknown_score: 0                 # 9: also list unrated vulnerabilities from this CVSS score up (they
 #                                    # come and go every day as the databases change)
 #   kube_bench: {namespace: security, selector: app=kube-bench, container: ""}
+#   # Instead of cluster, a list: one collector for several clusters (docs/decisions/0009). Without a
+#   # kubeconfig, it is the cluster the collector runs in. token_env and kube_bench: when they differ.
+#   clusters:
+#     - name: main
+#     - name: lab
+#       kubeconfig: /kubeconfigs/lab.yaml   # context: a context of it, when not its current one
+#       token_env: INSPECIONA_COLLECT_TOKEN_LAB
 
 # Sign-in (goweb auth). Without this section: local accounts only, TOTP for admins.
 # Any number of Mastodon instances and OIDC providers, at most one local; see goweb's README,

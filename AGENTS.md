@@ -46,7 +46,7 @@ go run . worker                              # the jobs
 | `api.go`, `apiread.go`, `openapi.yaml` | `/api/v1` on goweb's `api.Router`: health and the delivery; the reads; the contract, embedded |
 | `collectcmd.go`, `exceptcmd.go` | `inspeciona collect` and `inspeciona exception` |
 | `internal/wire/` | the collector's contract: types, limits, `Check`, the finding's `Key` |
-| `internal/kube/` | reading the reports: the API server (GET only), or a folder of archived days |
+| `internal/kube/` | reading the reports: the API server (GET only; the pod's own account or a kubeconfig, `kubeconfig.go`), or a folder of archived days |
 | `internal/collect/` | reports to items: owners, current revisions, own counts; parts; the sender |
 | `metrics_test.go` | `/metrics` (goweb `metrics`, its decision 0018): only on the `metrics.listen` listener, never on the app's port; labels are route patterns and check names, never a path. `newMetrics` and `health` are beside the health route; `logkit.Init` in the server and worker modes makes the log JSON |
 | `worker.go` | `inspeciona worker`: goweb's `jobs.Runner`: a job per finished collection, the daily upkeep, reload between ticks |
@@ -59,6 +59,7 @@ go run . worker                              # the jobs
 | `*_test.go` | `testdb_test.go` (the test database and the signed-in fixture), one test file per area |
 | `config.example.yaml`, `.env.example` (compose's), `panel.env.example`, `worker.env.example`, `docker-compose.yml`, `Dockerfile` | how it runs (README > Install); names from decision 0004; change them with the README |
 | `deploy/collector.yaml` | the collector's CronJob and its read-only roles, to copy into the repository that deploys the cluster |
+| `deploy/remote-access.yaml` | the read-only account and token, applied in a cluster read by a collector that runs elsewhere (0009) |
 | `deploy/k8s.yaml` | the example for Kubernetes: panel, worker, the three probes (rule 21), to copy into the repository that deploys |
 | `.gitlab-ci.yml` | shared security stage + tests on both databases + image build on `main` |
 | `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database; 0008: only counts go to vigia) |
@@ -172,6 +173,9 @@ Each rule: what, the goweb decision behind it, the best example among our apps.
 24. **The parts route counts on no firewall** (0005): the scopes and whose the collection is are
     checked before the body is read, and only what `wire.Part.Check` passed is stored
     (`TestCollectAPI`). What one collection can cost is limited (`TestCollectionLimits`).
+25. **Access to a cluster lives only in the collector** (0009): the panel's and the worker's code never
+    opens a kubeconfig, and nothing the collector sends or logs has a credential
+    (`TestCollectSeveralClusters`, `TestFromKubeconfig`).
 
 ## Releasing
 

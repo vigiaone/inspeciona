@@ -151,6 +151,52 @@ and the cluster's name in its ConfigMap. To see what it would send, without send
 let the body of `POST /api/v1/collections/{id}/items` through: the descriptions of vulnerabilities
 look like attacks ([decision 0005](docs/decisions/0005-the-collector-delivers.md)).
 
+### One collector for several clusters
+
+Each cluster can have its own collector, as above, or one collector can read several: it needs a
+route to each API server, and it holds the access to them, never the panel
+([decision 0009](docs/decisions/0009-one-collector-several-clusters.md)).
+
+1. In the cluster to be read, make the read-only account and its token, then the kubeconfig. The
+   server's address must be one the collector reaches:
+
+   ```sh
+   kubectl apply -f deploy/remote-access.yaml
+   kubectl -n security wait secret inspeciona-collect-access --for=jsonpath='{.data.token}' --timeout=60s
+   SERVER=https://lab.example.org:6443
+   get() { kubectl -n security get secret inspeciona-collect-access -o jsonpath="{.data['$1']}"; }
+   (umask 077; cat > lab.yaml <<EOF
+   current-context: lab
+   contexts: [{name: lab, context: {cluster: lab, user: collect}}]
+   clusters: [{name: lab, cluster: {server: "$SERVER", certificate-authority-data: "$(get ca\\.crt)"}}]
+   users: [{name: collect, user: {token: "$(get token | base64 -d)"}}]
+   EOF
+   )
+   ```
+
+2. On the panel, name the cluster in `clusters` and make its token, as for `main`.
+3. Where the collector runs, put the kubeconfig in a Secret, mount it at `/kubeconfigs` in the
+   CronJob, add the token's variable, and use the list in the collector's file:
+
+   ```sh
+   kubectl -n security create secret generic inspeciona-kubeconfigs --from-file=lab.yaml && rm lab.yaml
+   ```
+
+   ```yaml
+   collect:
+     url: https://inspeciona.example.org
+     token_env: INSPECIONA_COLLECT_TOKEN
+     clusters:
+       - name: main                            # the cluster the collector runs in
+       - name: lab
+         kubeconfig: /kubeconfigs/lab.yaml
+         token_env: INSPECIONA_COLLECT_TOKEN_LAB
+   ```
+
+`inspeciona collect --cluster lab --dry-run` reads only that one and sends nothing. A cluster that
+can't be read does not stop the others: the panel shows what was not read, and the command ends in
+error when a collection could not be delivered. A kubeconfig that runs a program (`exec`) or skips the certificate check is refused.
+
 ## API
 
 Everything the panel shows is under `/api/v1`, on goweb's API standard. The contract is at

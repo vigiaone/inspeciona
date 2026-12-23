@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,14 +20,15 @@ import (
 	"gitlab.gutocarvalho.net/open/vigia/inspeciona/internal/wire"
 )
 
-// runCollect is `inspeciona collect`: it reads the reports of the cluster it runs in and sends
-// them to the panel. It opens no database and serves nothing. A source it can't read is logged
+// runCollect is `inspeciona collect`: it reads the reports of the cluster it runs in, or of each
+// cluster in its file (docs/decisions/0009), and sends them to the panel. It opens no database and serves nothing. A source it can't read is logged
 // and sent as not read; only a collection the panel did not take is a failure.
 func runCollect(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(appName+" collect", flag.ContinueOnError)
 	fs.SetOutput(out)
 	from := fs.String("from", "", "read the reports from a folder of .jsonl.gz files instead of the cluster")
 	dry := fs.Bool("dry-run", false, "read and count, send nothing")
+	only := fs.String("cluster", "", "only this cluster of the config file's collect.clusters")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -42,52 +44,96 @@ func runCollect(args []string, out io.Writer) error {
 		}
 	}
 	c := cfg.Collect
-	token := ""
-	if !*dry {
-		if c.URL == "" {
-			return errors.New("the config file has no collect section (--dry-run needs none)")
-		}
-		if token = strings.TrimSpace(os.Getenv(c.TokenEnv)); token == "" {
-			return fmt.Errorf("%s is empty: it holds the panel's token", c.TokenEnv)
+	if !*dry && c.URL == "" {
+		return errors.New("the config file has no collect section (--dry-run needs none)")
+	}
+	targets := c.targets()
+	if *only != "" {
+		targets = slices.DeleteFunc(targets, func(t targetConfig) bool { return t.Name != *only })
+		if len(targets) == 0 {
+			return fmt.Errorf("--cluster %s is not in the config file's collect section", *only)
 		}
 	}
-	var r kube.Reader = kube.Dir(*from)
-	if *from == "" {
-		in, err := kube.InCluster(c.KubeBench.Namespace, c.KubeBench.Selector, c.KubeBench.Container)
+	if *from != "" && len(targets) > 1 {
+		return errors.New("--from is one cluster's folder: say which with --cluster")
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	// one after the other, and one that fails does not stop the rest
+	var failed []error
+	for _, t := range targets {
+		if err := collectOne(ctx, c, t, *from, *dry); err != nil {
+			if t.Name != "" {
+				err = fmt.Errorf("cluster %s: %w", t.Name, err)
+			}
+			failed = append(failed, err)
+			if len(targets) > 1 {
+				log.Printf("collect: %v", err)
+			}
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
+	return errors.Join(failed...)
+}
+
+// collectOne reads one cluster and delivers it.
+func collectOne(ctx context.Context, c collectConfig, t targetConfig, from string, dry bool) error {
+	token := ""
+	if !dry {
+		if token = strings.TrimSpace(os.Getenv(t.TokenEnv)); token == "" {
+			return fmt.Errorf("%s is empty: it holds the panel's token", t.TokenEnv)
+		}
+	}
+	var r kube.Reader = kube.Dir(from)
+	if from == "" {
+		var (
+			in  *kube.Cluster
+			err error
+			kb  = t.KubeBench
+		)
+		if t.Kubeconfig != "" {
+			in, err = kube.FromKubeconfig(t.Kubeconfig, t.Context, kb.Namespace, kb.Selector, kb.Container)
+		} else {
+			in, err = kube.InCluster(kb.Namespace, kb.Selector, kb.Container)
+		}
 		if err != nil {
 			return err
 		}
 		r = in
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	tag := "collect:"
+	if t.Name != "" {
+		tag = "collect: cluster=" + t.Name
+	}
 	started := time.Now()
 	o := collect.Options{Severities: c.Severities, UnknownScore: c.UnknownScore}
 	res := collect.Read(ctx, r, o)
 	for _, k := range wire.Kinds {
 		if err := res.Problems[k]; err != nil {
-			log.Printf("collect: %s not read in full: %v", k, err)
+			log.Printf("%s %s not read in full: %v", tag, k, err)
 			continue
 		}
 		s := res.Sources[k]
-		log.Printf("collect: %s reports=%d critical=%d high=%d medium=%d low=%d unknown=%d", k, s.Reports, s.Totals.Critical, s.Totals.High, s.Totals.Medium, s.Totals.Low, s.Totals.Unknown)
+		log.Printf("%s %s reports=%d critical=%d high=%d medium=%d low=%d unknown=%d", tag, k, s.Reports, s.Totals.Critical, s.Totals.High, s.Totals.Medium, s.Totals.Low, s.Totals.Unknown)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if *dry {
+	if dry {
 		parts, err := collect.Parts(res.Items, collect.PartSize)
 		if err != nil {
 			return err
 		}
-		log.Printf("collect: dry run, items=%d parts=%d", len(res.Items), len(parts))
+		log.Printf("%s dry run, items=%d parts=%d", tag, len(res.Items), len(parts))
 		return nil
 	}
 	s := &collect.Sender{URL: c.URL, Token: token, Version: version}
-	id, parts, err := s.Send(ctx, c.Cluster, started, o, res)
+	id, parts, err := s.Send(ctx, t.Name, started, o, res)
 	if err != nil {
 		return fmt.Errorf("collection %d: %w", id, err)
 	}
-	log.Printf("collect: collection=%d sent, items=%d parts=%d seconds=%d", id, len(res.Items), parts, int(time.Since(started).Seconds()))
+	log.Printf("%s collection=%d sent, items=%d parts=%d seconds=%d", tag, id, len(res.Items), parts, int(time.Since(started).Seconds()))
 	return nil
 }
