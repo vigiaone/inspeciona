@@ -60,7 +60,7 @@ spec:
   jobTemplate:
     spec:
       backoffLimit: 2
-      activeDeadlineSeconds: 900
+      activeDeadlineSeconds: 900   # for the whole list: 5 minutes of reading per cluster at most, plus the delivery
       template:
         metadata: {labels: {app: inspeciona-collect}}
         spec:

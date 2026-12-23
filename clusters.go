@@ -169,6 +169,9 @@ func (c *collectConfig) checkTargets() error {
 		}
 		// the same cluster under two names would be two histories of one thing
 		k := [2]string{t.Kubeconfig, t.Context}
+		if t.Kubeconfig != "" {
+			k[0] = filepath.Clean(t.Kubeconfig)
+		}
 		if other, ok := access[k]; ok {
 			return fmt.Errorf("collect.clusters: %q and %q are the same cluster", other, t.Name)
 		}

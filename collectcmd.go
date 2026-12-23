@@ -20,9 +20,14 @@ import (
 	"gitlab.gutocarvalho.net/open/vigia/inspeciona/internal/wire"
 )
 
+// readLimit is for reading one cluster: one that answers slowly, or never, is delivered as not read
+// and leaves time for the others. deploy/collector.yaml's activeDeadlineSeconds counts on it.
+var readLimit = 5 * time.Minute
+
 // runCollect is `inspeciona collect`: it reads the reports of the cluster it runs in, or of each
 // cluster in its file (docs/decisions/0009), and sends them to the panel. It opens no database and serves nothing. A source it can't read is logged
-// and sent as not read; only a collection the panel did not take is a failure.
+// and sent as not read. What fails the command: a collection the panel did not take, and a cluster
+// of which nothing at all could be read (its access ended, or it can't be reached).
 func runCollect(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet(appName+" collect", flag.ContinueOnError)
 	fs.SetOutput(out)
@@ -61,8 +66,9 @@ func runCollect(args []string, out io.Writer) error {
 	defer stop()
 	// one after the other, and one that fails does not stop the rest
 	var failed []error
+	servers := map[string]string{} // API server → the cluster read there
 	for _, t := range targets {
-		if err := collectOne(ctx, c, t, *from, *dry); err != nil {
+		if err := collectOne(ctx, c, t, *from, *dry, servers); err != nil {
 			if t.Name != "" {
 				err = fmt.Errorf("cluster %s: %w", t.Name, err)
 			}
@@ -79,7 +85,7 @@ func runCollect(args []string, out io.Writer) error {
 }
 
 // collectOne reads one cluster and delivers it.
-func collectOne(ctx context.Context, c collectConfig, t targetConfig, from string, dry bool) error {
+func collectOne(ctx context.Context, c collectConfig, t targetConfig, from string, dry bool, servers map[string]string) error {
 	token := ""
 	if !dry {
 		if token = strings.TrimSpace(os.Getenv(t.TokenEnv)); token == "" {
@@ -101,6 +107,10 @@ func collectOne(ctx context.Context, c collectConfig, t targetConfig, from strin
 		if err != nil {
 			return err
 		}
+		if other, ok := servers[in.URL]; ok { // two names would be two histories of one cluster
+			return fmt.Errorf("it is the same cluster as %s", other)
+		}
+		servers[in.URL] = t.Name
 		r = in
 	}
 	tag := "collect:"
@@ -109,7 +119,9 @@ func collectOne(ctx context.Context, c collectConfig, t targetConfig, from strin
 	}
 	started := time.Now()
 	o := collect.Options{Severities: c.Severities, UnknownScore: c.UnknownScore}
-	res := collect.Read(ctx, r, o)
+	rctx, cancel := context.WithTimeout(ctx, readLimit)
+	res := collect.Read(rctx, r, o)
+	cancel()
 	for _, k := range wire.Kinds {
 		if err := res.Problems[k]; err != nil {
 			log.Printf("%s %s not read in full: %v", tag, k, err)
@@ -121,13 +133,17 @@ func collectOne(ctx context.Context, c collectConfig, t targetConfig, from strin
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var nothing error // said after delivering: the panel shows it too
+	if len(res.Problems) == len(wire.Kinds) {
+		nothing = errors.New("nothing could be read")
+	}
 	if dry {
 		parts, err := collect.Parts(res.Items, collect.PartSize)
 		if err != nil {
 			return err
 		}
 		log.Printf("%s dry run, items=%d parts=%d", tag, len(res.Items), len(parts))
-		return nil
+		return nothing
 	}
 	s := &collect.Sender{URL: c.URL, Token: token, Version: version}
 	id, parts, err := s.Send(ctx, t.Name, started, o, res)
@@ -135,5 +151,5 @@ func collectOne(ctx context.Context, c collectConfig, t targetConfig, from strin
 		return fmt.Errorf("collection %d: %w", id, err)
 	}
 	log.Printf("%s collection=%d sent, items=%d parts=%d seconds=%d", tag, id, len(res.Items), parts, int(time.Since(started).Seconds()))
-	return nil
+	return nothing
 }

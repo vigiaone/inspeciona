@@ -3,6 +3,15 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.4.1 — 2026-12-23
+
+- `inspeciona collect` ends in error when nothing of a cluster could be read (its access ended, or
+  it can't be reached). The collection is still delivered, as not read.
+- With several clusters: reading each one stops after 5 minutes, so one that never answers does
+  not take the time of the others; the same API server under two names is refused.
+- Kubeconfigs: impersonation, passwords, unknown keys of the user and repeated names are refused
+  instead of ignored; `tokenFile` wins over `token`, as in kubectl.
+
 ## 0.4.0 — 2026-12-23
 
 - One collector can read several clusters: `collect.clusters` in its file, each with a kubeconfig.

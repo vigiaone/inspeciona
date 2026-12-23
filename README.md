@@ -195,7 +195,7 @@ route to each API server, and it holds the access to them, never the panel
 
 `inspeciona collect --cluster lab --dry-run` reads only that one and sends nothing. A cluster that
 can't be read does not stop the others: the panel shows what was not read, and the command ends in
-error when a collection could not be delivered. A kubeconfig that runs a program (`exec`) or skips the certificate check is refused.
+error when nothing of a cluster could be read or its collection could not be delivered. A kubeconfig that runs a program (`exec`) or skips the certificate check is refused.
 
 ## API
 

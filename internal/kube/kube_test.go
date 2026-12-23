@@ -36,6 +36,12 @@ func TestEachReadsEveryPage(t *testing.T) {
 	if err := c.Each(t.Context(), Vulnerabilities, add); err == nil {
 		t.Error("half a list was taken for a whole one")
 	}
+	endless := cluster(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"metadata":{"continue":"same"},"items":[]}`))
+	})
+	if err := endless.Each(t.Context(), Vulnerabilities, add); err == nil {
+		t.Error("a list that does not end was taken")
+	}
 }
 
 func TestBenchmarksTakeTheNewestFinishedPod(t *testing.T) {

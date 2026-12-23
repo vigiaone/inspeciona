@@ -11,14 +11,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"go.yaml.in/yaml/v4"
 )
 
-// kubeconfig is the part of the file that is used. The keys that would run a program, impersonate
-// or weaken TLS are here only to be refused.
+// kubeconfig is the part of the file that is used. The cluster's keys that would weaken TLS are
+// here only to be refused; of the user's, any but userKeys is.
 type kubeconfig struct {
 	Current  string `yaml:"current-context"`
 	Contexts []struct {
@@ -40,21 +41,14 @@ type kubeconfig struct {
 		} `yaml:"cluster"`
 	} `yaml:"clusters"`
 	Users []struct {
-		Name string `yaml:"name"`
-		User struct {
-			Token     string         `yaml:"token"`
-			TokenFile string         `yaml:"tokenFile"`
-			CertFile  string         `yaml:"client-certificate"`
-			CertData  string         `yaml:"client-certificate-data"`
-			KeyFile   string         `yaml:"client-key"`
-			KeyData   string         `yaml:"client-key-data"`
-			Exec      map[string]any `yaml:"exec"`
-			Provider  map[string]any `yaml:"auth-provider"`
-			Username  string         `yaml:"username"`
-			As        string         `yaml:"as"`
-		} `yaml:"user"`
+		Name string         `yaml:"name"`
+		User map[string]any `yaml:"user"`
 	} `yaml:"users"`
 }
+
+// userKeys are the ones a user may have. Impersonation (as, as-groups...) is refused with the rest:
+// left out silently, the requests would run without the limits it was there for.
+var userKeys = []string{"token", "tokenFile", "client-certificate", "client-certificate-data", "client-key", "client-key-data"}
 
 const (
 	maxKubeconfig = 1 << 20
@@ -76,10 +70,25 @@ func FromKubeconfig(path, name, namespace, selector, container string) (*Cluster
 		name = k.Current
 	}
 	var cluster, user string
+	n := 0
 	for _, c := range k.Contexts {
 		if c.Name == name && name != "" {
 			cluster, user = c.Context.Cluster, c.Context.User
+			n++
 		}
+	}
+	for _, c := range k.Clusters {
+		if c.Name == cluster {
+			n++
+		}
+	}
+	for _, c := range k.Users {
+		if c.Name == user {
+			n++
+		}
+	}
+	if n > 3 { // merging two would mix one's server or certificate with the other's
+		return nil, errors.New("the kubeconfig has two contexts, clusters or users with the same name")
 	}
 	if cluster == "" || user == "" {
 		return nil, errors.New("the kubeconfig has no such context (or no current-context), or it names no cluster and user")
@@ -122,22 +131,27 @@ func FromKubeconfig(path, name, namespace, selector, container string) (*Cluster
 			continue
 		}
 		found = true
-		x := c.User
-		switch {
-		case x.Exec != nil || x.Provider != nil:
-			return nil, errors.New("the kubeconfig's user signs in with a program (exec or auth-provider): use a service account's token")
-		case x.Username != "" || x.As != "":
-			return nil, errors.New("the kubeconfig's user has username or as, which are not supported: use a service account's token")
+		x := map[string]string{}
+		for key, v := range c.User {
+			if key == "exec" || key == "auth-provider" {
+				return nil, errors.New("the kubeconfig's user signs in with a program (exec or auth-provider): use a service account's token")
+			}
+			text, ok := v.(string)
+			if !ok || !slices.Contains(userKeys, key) {
+				return nil, errors.New("the kubeconfig's user has something other than a token, a token file or a client certificate (a password or impersonation, for example): use a service account's token")
+			}
+			x[key] = text
 		}
-		out.Token = strings.TrimSpace(x.Token)
-		if out.Token == "" && x.TokenFile != "" {
-			out.TokenFile = beside(dir, x.TokenFile)
+		if x["tokenFile"] != "" { // it wins over token, as in kubectl
+			out.TokenFile = beside(dir, x["tokenFile"])
+		} else {
+			out.Token = strings.TrimSpace(x["token"])
 		}
-		cert, err := dataOrFile(dir, x.CertData, x.CertFile, "client-certificate")
+		cert, err := dataOrFile(dir, x["client-certificate-data"], x["client-certificate"], "client-certificate")
 		if err != nil {
 			return nil, err
 		}
-		key, err := dataOrFile(dir, x.KeyData, x.KeyFile, "client-key")
+		key, err := dataOrFile(dir, x["client-key-data"], x["client-key"], "client-key")
 		if err != nil {
 			return nil, err
 		}

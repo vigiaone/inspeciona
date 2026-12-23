@@ -136,6 +136,7 @@ const (
 	pageSize  = 10       // reports in one answer: the largest is about 1.5 MB
 	maxAnswer = 64 << 20 // bytes of one answer
 	maxLog    = 4 << 20  // bytes of one pod's log
+	maxPages  = 5000     // of one kind: 50,000 reports
 	saDir     = "/var/run/secrets/kubernetes.io/serviceaccount"
 	group     = "/apis/aquasecurity.github.io/v1alpha1/"
 )
@@ -209,7 +210,7 @@ func (c *Cluster) get(ctx context.Context, path string, limit int64) ([]byte, er
 // taken for a whole one.
 func (c *Cluster) Each(ctx context.Context, resource string, fn func(Report) error) error {
 	next := ""
-	for {
+	for range maxPages {
 		q := url.Values{"limit": {fmt.Sprint(pageSize)}}
 		if next != "" {
 			q.Set("continue", next)
@@ -232,10 +233,15 @@ func (c *Cluster) Each(ctx context.Context, resource string, fn func(Report) err
 				return err
 			}
 		}
-		if next = page.Metadata.Continue; next == "" {
+		if page.Metadata.Continue == "" {
 			return nil
 		}
+		if page.Metadata.Continue == next {
+			break
+		}
+		next = page.Metadata.Continue
 	}
+	return fmt.Errorf("%s: the list does not end", resource)
 }
 
 // Benchmarks reads the log of the newest finished kube-bench pod of each node (label "node").

@@ -23,7 +23,7 @@ clusters:
 - {name: c1, cluster: {server: "SERVER", certificate-authority-data: CADATA}}
 users:
 - {name: u1, user: {token: s3cret-one}}
-- {name: u2, user: {tokenFile: tok}}
+- {name: u2, user: {tokenFile: tok, token: stale}}
 `
 
 func write(t *testing.T, dir, name, s string) string {
@@ -81,8 +81,11 @@ func TestFromKubeconfig(t *testing.T) {
 		"insecure-skip-tls-verify": {"certificate-authority-data: ", "insecure-skip-tls-verify: true, x: "},
 		"proxy-url":                {"certificate-authority-data: ", "proxy-url: 'http://p', x: "},
 		"program":                  {"token: s3cret-one", "exec: {command: aws}"},
-		"username":                 {"token: s3cret-one", "username: a, password: s3cret-one"},
-		"no token":                 {"token: s3cret-one", "x: y"},
+		"something other":          {"token: s3cret-one", "username: a, password: s3cret-one"},
+		"impersonation":            {"token: s3cret-one", "token: s3cret-one, as-groups: [viewers]"},
+		"(a password":              {"token: s3cret-one", "token: s3cret-one, act-as: viewer"},
+		"same name":                {"users:\n", "users:\n- {name: u1, user: {token: s3cret-two}}\n"},
+		"no token":                 {"token: s3cret-one", "token: ''"},
 		"not a pair":               {"token: s3cret-one", "client-certificate-data: eA==, client-key-data: eA=="},
 		"base64":                   {"token: s3cret-one", "client-certificate-data: '***'"},
 		"no such context":          {"current-context: lab", "current-context: missing"},

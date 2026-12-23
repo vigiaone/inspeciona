@@ -13,16 +13,27 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
-// fakeAPI is a cluster's API server with no reports; it answers only its own token.
+// fakeAPI is a cluster's API server with one report; "revoked" refuses its own
+// token, "slow" never answers.
 func fakeAPI(t *testing.T, dir, name string) string {
 	t.Helper()
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.Header.Get("Authorization") != "Bearer access-"+name {
 			t.Errorf("%s: %s %s with another cluster's access", name, r.Method, r.URL.Path)
 		}
-		_, _ = w.Write([]byte(`{"items":[]}`))
+		switch {
+		case name == "revoked":
+			w.WriteHeader(http.StatusUnauthorized)
+		case name == "slow":
+			<-r.Context().Done()
+		case strings.HasSuffix(r.URL.Path, "/vulnerabilityreports"):
+			_, _ = w.Write([]byte(`{"items":[{"metadata":{"name":"r1","namespace":"default"},"report":{"artifact":{"repository":"library/nginx","tag":"1"}}}]}`))
+		default:
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		}
 	}))
 	t.Cleanup(srv.Close)
 	ca := base64.StdEncoding.EncodeToString(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: srv.Certificate().Raw}))
@@ -60,6 +71,7 @@ func TestCollectSeveralClusters(t *testing.T) {
 	if err := os.WriteFile(conf, []byte("collect:\n  url: "+panel.URL+"\n  token_env: TEST_PANEL_TOKEN\n  clusters:\n"+
 		"    - {name: one, kubeconfig: "+fakeAPI(t, dir, "one")+"}\n"+
 		"    - {name: broken, kubeconfig: "+filepath.Join(dir, "missing.yaml")+"}\n"+
+		"    - {name: gone, kubeconfig: "+fakeAPI(t, dir, "revoked")+"}\n"+
 		"    - {name: two, kubeconfig: "+fakeAPI(t, dir, "two")+", token_env: TEST_PANEL_TOKEN_TWO}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +80,10 @@ func TestCollectSeveralClusters(t *testing.T) {
 	t.Setenv("TEST_PANEL_TOKEN_TWO", "t2")
 
 	err := runCollect(nil, io.Discard)
-	if err == nil || !strings.Contains(err.Error(), "cluster broken") || strings.Contains(err.Error(), "cluster one") || strings.Contains(err.Error(), "cluster two") {
-		t.Errorf("the failure is not the broken cluster's alone: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "cluster broken") || !strings.Contains(err.Error(), "cluster gone: nothing could be read") || strings.Contains(err.Error(), "cluster one") || strings.Contains(err.Error(), "cluster two") {
+		t.Errorf("the failures are not the broken clusters' alone: %v", err)
 	}
-	if !slices.Equal(sent, []string{"one t1", "two t2"}) {
+	if !slices.Equal(sent, []string{"one t1", "gone t1", "two t2"}) {
 		t.Errorf("sent %v", sent)
 	}
 	sent = nil
@@ -87,6 +99,30 @@ func TestCollectSeveralClusters(t *testing.T) {
 			t.Errorf("%v: %v, sent %v", args, err, sent)
 		}
 	}
+	// one that never answers, and one server under two names
+	old := readLimit
+	readLimit = 300 * time.Millisecond
+	t.Cleanup(func() { readLimit = old })
+	three := fakeAPI(t, dir, "three")
+	b, err := os.ReadFile(three)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(three+".copy", b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list := filepath.Join(dir, "list.yaml")
+	if err := os.WriteFile(list, []byte("collect:\n  url: "+panel.URL+"\n  token_env: TEST_PANEL_TOKEN\n  clusters:\n"+
+		"    - {name: slow, kubeconfig: "+fakeAPI(t, dir, "slow")+"}\n    - {name: three, kubeconfig: "+three+"}\n    - {name: again, kubeconfig: "+three+".copy}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(envPrefix+"_CONFIG", list)
+	err = runCollect(nil, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "cluster slow: nothing could be read") || !strings.Contains(err.Error(), "cluster again: it is the same cluster as three") ||
+		strings.Contains(err.Error(), "cluster three") || !slices.Equal(sent, []string{"slow t1", "three t1"}) {
+		t.Errorf("slow and repeated: %v, sent %v", err, sent)
+	}
+	t.Setenv(envPrefix+"_CONFIG", conf)
 	t.Setenv("TEST_PANEL_TOKEN_TWO", "")
 	if err := runCollect([]string{"--cluster", "two"}, io.Discard); err == nil || !strings.Contains(err.Error(), "TEST_PANEL_TOKEN_TWO") {
 		t.Errorf("no token: %v", err)
@@ -99,12 +135,14 @@ func TestCollectClustersConfig(t *testing.T) {
 		head + "  token_env: T\n  cluster: a\n  clusters: [{name: b}]\n":                              "either",
 		head + "  token_env: T\n  clusters: []\n":                                                     "either",
 		head + "  token_env: T\n  clusters: [{name: B}]\n":                                            "clusters[0].name",
-		head + "  token_env: T\n  clusters: [{name: b}, {name: b, kubeconfig: /k}]\n":                 "twice",
+		head + "  token_env: T\n  clusters: [{name: b}, {name: b, kubeconfig: /x/../k}]\n":            "twice",
 		head + "  token_env: T\n  clusters: [{name: a}, {name: b}]\n":                                 "same cluster",
 		head + "  token_env: T\n  clusters: [{name: a, kubeconfig: /k}, {name: b, kubeconfig: /k}]\n": "same cluster",
 		head + "  token_env: T\n  clusters: [{name: a, kubeconfig: k.yaml}]\n":                        "whole path",
 		head + "  token_env: T\n  clusters: [{name: a, context: x}]\n":                                "context",
 		head + "  clusters: [{name: a}]\n":                                                            "token_env",
+		head + "  token_env: T\n  clusters: [{name: a}, {name: b, kubeconfig: /k, token_env: T}]\n":   "same variable",
+		head + "  token_env: T\n  clusters: [{name: b, token_env: INSPECIONA_DB}]\n":                  "own variable",
 		head + "  token_env: T\n  clusters: [{name: a, token: x}]\n":                                  "token",
 		"collect:\n  token_env: T\n  clusters: [{name: a}]\n":                                         "collect.url",
 	} {
