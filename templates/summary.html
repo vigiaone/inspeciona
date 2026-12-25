@@ -3,6 +3,7 @@
   <p class="kicker">{{.T.kicker}}</p>
   <h1>{{.T.summary_title}}</h1>
   <p class="lede">{{.T.summary_lede}}</p>
+  <p class="small">{{.T.uses}}: <a href="https://github.com/aquasecurity/trivy-operator">Trivy Operator</a>, <a href="https://github.com/aquasecurity/kube-bench">kube-bench</a></p>
 </section>
 {{with .Data}}
 {{if not .Clusters}}<div class="card"><p>{{$.T.no_clusters}}</p></div>{{end}}

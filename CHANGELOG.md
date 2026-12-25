@@ -3,6 +3,12 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.4.2 — 2026-12-25
+
+### Added
+- The summary and the front page says what the module uses to do its work, with links: Trivy
+  Operator and kube-bench.
+
 ## 0.4.1 — 2026-12-23
 
 - `inspeciona collect` ends in error when nothing of a cluster could be read (its access ended, or
