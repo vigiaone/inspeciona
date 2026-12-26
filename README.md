@@ -9,6 +9,7 @@ last collection and what to fix first. It reads what the
 
 - [How it works](#how-it-works)
 - [What it shows](#what-it-shows)
+- [Container image](#container-image)
 - [Install](#install)
 - [The collector](#the-collector)
 - [API](#api)
@@ -53,6 +54,22 @@ ignored finding that ends and comes back is shown again; an exception is for goo
 ([decision 0006](docs/decisions/0006-findings-and-when-they-end.md)).
 
 The text of a secret never leaves the cluster: only the rule and the file.
+
+## Container image
+
+The image is in our public registry; pulling needs no account. The compose file already uses it.
+
+```bash
+docker pull registry.gutocarvalho.net/images/inspeciona:latest
+```
+
+| Tag | Moves? |
+|---|---|
+| `X.Y.Z-BUILD` | Never. Pin this one in production. |
+| `X.Y.Z` | To the newest build of that version. |
+| `latest` | On every build. |
+
+Built for linux/amd64 and linux/arm64. All tags: [inspeciona](https://gitlab.gutocarvalho.net/images/inspeciona/container_registry).
 
 ## Install
 
