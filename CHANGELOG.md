@@ -3,6 +3,16 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.5.0 — 2026-12-27
+
+### Added
+- With `vigia_central`, each report says where inspeciona runs (Kubernetes, Docker, Podman or directly on
+  the machine), which it finds out by itself (goweb 0.40).
+
+### Changed
+- The README says it: inspeciona is made and tested for containers, and running the binary directly on a
+  machine is not recommended.
+
 ## 0.4.2 — 2026-12-25
 
 ### Added

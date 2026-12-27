@@ -73,6 +73,9 @@ Built for linux/amd64 and linux/arm64. All tags: [inspeciona](https://gitlab.gut
 
 ## Install
 
+inspeciona is made and tested for containers: Docker Compose, described here, or
+[Kubernetes](#on-kubernetes). Running it outside one is not recommended.
+
 ### 1. What you need
 
 - Docker with compose, and an address behind HTTPS for inspeciona (e.g. `inspeciona.example.org`): the
@@ -128,6 +131,10 @@ This is for running the panel itself there; the collector is [below](#the-collec
 [`deploy/k8s.yaml`](deploy/k8s.yaml) has the panel and the worker with their probes: `startupProbe`
 and `livenessProbe` on `/livez`, `readinessProbe` on `/readyz`. Its first lines list the ConfigMap
 and the Secrets it expects. Two replicas of the panel, with the accounts in the database (below), and one worker.
+
+**Outside a container: not recommended.** inspeciona is made and tested for containers, with Docker
+Compose or Kubernetes. `go build -o inspeciona .` gives a binary for development; as an installation
+it is not tested, and the container's isolation (read-only, no privileges) is lost.
 
 ### Several replicas
 
