@@ -18,11 +18,13 @@ import (
 	"gitlab.gutocarvalho.net/open/base/goweb/auth"
 	"gitlab.gutocarvalho.net/open/base/goweb/confkit"
 	"gitlab.gutocarvalho.net/open/base/goweb/probe"
+	"gitlab.gutocarvalho.net/open/base/goweb/release"
 	"gitlab.gutocarvalho.net/open/vigia/inspeciona/internal/relnotes"
 )
 
 type server struct {
-	probes *probe.Probes // /livez, /readyz and the stop
+	latest *release.Checker // the latest version of the app; nil with updates.check off (goweb 0022)
+	probes *probe.Probes    // /livez, /readyz and the stop
 	env    envConfig
 	cfg    fileConfig                    // the file as the server started (restart-only settings)
 	live   atomic.Pointer[live]          // what the file may change while running
@@ -180,6 +182,7 @@ type page struct {
 	Family   string // bolha | gcn: picks the accent and the "part of" link (VISUAL.md)
 	T        map[string]string
 	Version  string
+	Release  release.View // the version, the notice of a new one, where it runs
 	Path     string
 	Nav      string // which top link is current
 	Releases template.HTML
@@ -199,8 +202,9 @@ type page struct {
 
 func (s *server) newPage(w http.ResponseWriter, r *http.Request) page {
 	lang := s.language(w, r)
-	p := page{Lang: lang, Family: s.cfg.Family, T: translations[lang], Version: version, Path: r.URL.Path, TZ: s.cfg.location()}
+	p := page{Lang: lang, Family: s.cfg.Family, T: translations[lang], Version: version, Release: s.latest.View(appName, version, lang, false), Path: r.URL.Path, TZ: s.cfg.location()}
 	if u, ok := s.auth.User(r); ok {
+		p.Release = s.latest.View(appName, version, lang, u.Level >= auth.Admin)
 		p.Account, p.Local = u.Name, u.Provider == "local"
 		p.Admin = p.Local && u.Level >= auth.Admin
 		p.Editor = u.Level >= auth.Editor

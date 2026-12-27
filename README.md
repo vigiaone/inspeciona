@@ -36,6 +36,11 @@ config file; each has a level:
 
 Release notes are at `/release-notes` (and `/release-notes.json`).
 
+The panel shows the running version at the top and, in the footer, where it runs. Once a day it looks
+up the latest one in the public repository and registry and tells the administrators, on the page,
+when there is a new version. Nothing about the installation is sent; `updates.check: false` in
+`inspeciona.yaml` turns it off.
+
 ## What it shows
 
 | Page | What |
