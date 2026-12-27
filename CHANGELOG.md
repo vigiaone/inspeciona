@@ -3,6 +3,12 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.6.2 — 2026-12-27
+
+### Changed
+- The small label above the titles reads "vigia · inspeciona", as in every module of the family; it named the
+  site that runs inspeciona for its authors. The texts speak of your images, not of ours.
+
 ## 0.6.1 — 2026-12-27
 
 ### Changed
