@@ -3,6 +3,11 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.6.1 — 2026-12-27
+
+### Changed
+- The running version sits under the name at the top, aligned to its right end (open/base/ui 0.6.2).
+
 ## 0.6.0 — 2026-12-27
 
 ### Added
