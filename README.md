@@ -11,7 +11,8 @@ last collection and what to fix first. It reads what the
 > information for people. The API is for automation and, above all, for the agent that does the
 > work with you.
 
-1. **The agent reads** the findings (`GET /api/v1/findings`).
+1. **The agent reads** what there is to solve (`GET /api/v1/groups`) and what is inside
+   (`GET /api/v1/problems`).
 2. **It plans:** writes the plan to fix them in your manifests and images.
 3. **You approve** the plan, or change it.
 4. **It carries out** the approved plan on your machines, with its own access, and checks the
@@ -64,6 +65,7 @@ when there is a new version. Nothing about the installation is sent; `updates.ch
 | Page | What |
 |---|---|
 | Summary | each cluster as of its last collection, what appeared and what was resolved since the one before |
+| To solve | the alerts gathered by what is done about them: one line per image or per rule, and the systems that several images share; inside, one line per CVE |
 | Findings | critical and high vulnerabilities, secrets inside images, bad configuration, excessive RBAC, failed CIS checks and compliance controls; by kind, severity, state or text |
 | Images | the images in use with every vulnerability counted, and the workloads that run without having been scanned |
 | To rebuild | the images you build whose OS packages have a fix: rebuilding is enough |
@@ -265,7 +267,9 @@ docker compose exec inspeciona /inspeciona token revoke <id>
 |---|---|---|
 | `GET /api/v1/health` | token | database, worker, collections and config file |
 | `GET /api/v1/summary` | token | each cluster: counts, what appeared, what was resolved |
-| `GET /api/v1/findings` | token | by `cluster`, `state`, `kind`, `severity`, `q`, `fixable`, `new`, `opened_in`, `gone_in` |
+| `GET /api/v1/groups` | token | what to solve, worst first: by `cluster`, `kind`; `list=systems` for the systems several images share |
+| `GET /api/v1/problems` | token | one entry per CVE or rule: by `cluster`, `kind`, `severity`, `resource`, `ident`, `system`, `fixable` |
+| `GET /api/v1/findings` | token | by `cluster`, `state`, `kind`, `severity`, `resource`, `ident`, `q`, `fixable`, `new`, `opened_in`, `gone_in` |
 | `GET /api/v1/images` | token | the images in use; `list=rebuild` for ours with a fix |
 | `GET /api/v1/benchmarks`, `/collections`, `/exceptions` | token | the other pages |
 | `POST`, `DELETE /api/v1/findings/{id}/ignore` | `findings:write` | ignore a finding, open it again |

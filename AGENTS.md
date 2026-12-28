@@ -41,6 +41,7 @@ go run . worker                              # the jobs
 | `store.go` | PostgreSQL or SQLite, the app's migrations then goweb's (jobs, confkit) then the optional parts'; what each table keeps |
 | `collections.go` | receiving a collection (begin, part, finish) and processing it in one transaction: news, baseline, carried, over; upkeep |
 | `findings.go`, `images.go` | the queries behind the pages and the API; states, filters, exceptions (`covers`) |
+| `groups.go`, `grouppages.go` | the open findings gathered into what to solve, never stored (0010); `/groups`, `/problems` and their API |
 | `server.go` | routes, security headers, panic recovery, page rendering, error pages, `/api-docs` |
 | `pages.go` | the pages and their forms (behind `Require` + `CSRF`), the audit line of each change |
 | `api.go`, `apiread.go`, `openapi.yaml` | `/api/v1` on goweb's `api.Router`: health and the delivery; the reads; the contract, embedded |
@@ -62,7 +63,7 @@ go run . worker                              # the jobs
 | `deploy/remote-access.yaml` | the read-only account and token, applied in a cluster read by a collector that runs elsewhere (0009) |
 | `deploy/k8s.yaml` | the example for Kubernetes: panel, worker, the three probes (rule 21), to copy into the repository that deploys |
 | `.gitlab-ci.yml` | shared security stage + tests on both databases + image build on `main` |
-| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database; 0008: only counts go to vigia) |
+| `docs/decisions/` | decisions that are expensive to change (0002: YAML-first config; 0003: the environment holds only secrets and bootstrap; 0004: one name per app, the files and folders; 0005: the collector delivers; 0006: what a finding is and when it is over; 0007: the panel's state in a database; 0008: only counts go to vigia; 0010: findings are gathered when read) |
 
 ## Rules a change must keep
 

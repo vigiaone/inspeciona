@@ -21,5 +21,6 @@ This app's own: [0005](0005-the-collector-delivers.md) (the collector delivers; 
 enters the cluster), [0006](0006-findings-and-when-they-end.md) (what a finding is, and when it
 is over), [0007](0007-panel-state-in-a-database.md) (several replicas: the panel's state in a
 database; it is 0005 in the template), [0008](0008-reporting-to-vigia.md) (what goes to vigia:
-counts per cluster, never the findings) and [0009](0009-one-collector-several-clusters.md) (one
-collector may read several clusters; the access stays with it).
+counts per cluster, never the findings), [0009](0009-one-collector-several-clusters.md) (one
+collector may read several clusters; the access stays with it) and
+[0010](0010-findings-gathered-when-read.md) (findings are gathered by what solves them, when read).

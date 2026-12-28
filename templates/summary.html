@@ -11,8 +11,8 @@
 <div class="cat"><h2>{{.Name}}</h2><div class="rule"></div></div>
 {{if not .Last.ID}}<div class="card"><p>{{$.T.never_collected}}</p></div>{{else}}
 <div class="tiles">
-  <div class="tile"><div class="lab">{{$.T.sev_critical}}</div><div class="val">{{with index .Count.BySeverity "critical"}}<a class="danger" href="/findings?cluster={{$name}}&amp;severity=critical">{{.}}</a>{{else}}0{{end}}</div></div>
-  <div class="tile"><div class="lab">{{$.T.sev_high}}</div><div class="val">{{with index .Count.BySeverity "high"}}<a href="/findings?cluster={{$name}}&amp;severity=high">{{.}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.nav_groups}}</div><div class="val">{{if .Groups.Total}}<a href="/groups?cluster={{$name}}">{{.Groups.Total}}</a>{{else}}0{{end}}</div></div>
+  <div class="tile"><div class="lab">{{$.T.tile_critical}}</div><div class="val">{{if .Groups.Critical}}<a class="danger" href="/groups?cluster={{$name}}">{{.Groups.Critical}}</a>{{else}}0{{end}}</div></div>
   <div class="tile"><div class="lab">{{$.T.tile_appeared}}</div><div class="val">{{if .Last.New}}<a href="/findings?cluster={{$name}}&amp;state=all&amp;opened_in={{.Last.ID}}">{{.Last.New}}</a>{{else}}0{{end}}</div></div>
   <div class="tile"><div class="lab">{{$.T.tile_resolved}}</div><div class="val">{{if .Last.Gone}}<a href="/findings?cluster={{$name}}&amp;state=gone&amp;gone_in={{.Last.ID}}">{{.Last.Gone}}</a>{{else}}0{{end}}</div></div>
   <div class="tile"><div class="lab">{{$.T.tile_rebuild}}</div><div class="val">{{if .Rebuild}}<a href="/rebuild?cluster={{$name}}">{{.Rebuild}}</a>{{else}}0{{end}}</div></div>
@@ -21,12 +21,12 @@
   <p class="small">{{$.T.last_collection}}: {{when .Last.Finished $.TZ $.Lang}} · <span class="pill {{if eq .Last.State "complete"}}ok{{else}}warn{{end}}">{{index $.T (print "state_" .Last.State)}}</span> · {{.Last.Images}} {{$.T.w_images}}{{if .Last.Seed}} · {{$.T.first_collection}}{{end}}{{if .Late}} · <span class="pill danger">{{$.T.late}}</span>{{end}}</p>
   {{if eq .Last.State "partial"}}<p class="small">{{$.T.not_read}}: {{range .Last.Missing}}{{index $.T (print "kind_" .)}} {{end}}</p>{{end}}
   <table>
-    <thead><tr><th>{{$.T.col_kind}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.sev_medium}}</th><th>{{$.T.sev_low}}</th><th>{{$.T.sev_unknown}}</th></tr></thead>
-    <tbody>{{$count := .Count}}{{range $k := .Kinds}}{{$n := index $count.ByKind $k}}
-      <tr><td><a href="/findings?cluster={{$name}}&amp;kind={{$k}}">{{index $.T (print "kind_" $k)}}</a></td><td>{{index $n "critical"}}</td><td>{{index $n "high"}}</td><td>{{if and (eq $k "VULN") (not (index $n "medium"))}}–{{else}}{{index $n "medium"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "low"))}}–{{else}}{{index $n "low"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "unknown"))}}–{{else}}{{index $n "unknown"}}{{end}}</td></tr>
+    <thead><tr><th>{{$.T.col_kind}}</th><th>{{$.T.nav_groups}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.sev_medium}}</th><th>{{$.T.sev_low}}</th><th>{{$.T.sev_unknown}}</th></tr></thead>
+    <tbody>{{$count := .Count}}{{$groups := .Groups}}{{range $k := .Kinds}}{{$n := index $count.ByKind $k}}
+      <tr><td><a href="/findings?cluster={{$name}}&amp;kind={{$k}}">{{index $.T (print "kind_" $k)}}</a></td><td><a href="/groups?cluster={{$name}}&amp;kind={{$k}}"><strong>{{index $groups.ByKind $k}}</strong></a></td><td>{{index $n "critical"}}</td><td>{{index $n "high"}}</td><td>{{if and (eq $k "VULN") (not (index $n "medium"))}}–{{else}}{{index $n "medium"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "low"))}}–{{else}}{{index $n "low"}}{{end}}</td><td>{{if and (eq $k "VULN") (not (index $n "unknown"))}}–{{else}}{{index $n "unknown"}}{{end}}</td></tr>
     {{end}}</tbody>
   </table>
-  <p class="small">– {{$.T.not_listed}} <a href="/images?cluster={{$name}}">{{$.T.nav_images}}</a>.</p>
+  <p class="small">{{$.T.summary_alerts}}<br>– {{$.T.not_listed}} <a href="/images?cluster={{$name}}">{{$.T.nav_images}}</a>.</p>
 </div>
 {{if or .Appeared .Resolved}}
 <div class="cat"><h2>{{$.T.changes_title}}</h2><div class="rule"></div></div>

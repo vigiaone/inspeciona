@@ -108,6 +108,8 @@ func (s *server) routes() http.Handler {
 	s.auth.Register(mux)
 	editor := func(h http.HandlerFunc) http.Handler { return s.auth.Require(auth.Editor, limitBody(s.auth.CSRF(h))) }
 	viewer := func(h http.HandlerFunc) http.Handler { return s.auth.Require(auth.Viewer, h) }
+	mux.Handle("GET /groups", viewer(s.handleGroups))
+	mux.Handle("GET /problems", viewer(s.handleProblems))
 	mux.Handle("GET /findings", viewer(s.handleFindings))
 	mux.Handle("POST /findings/{id}/ignore", editor(s.handleIgnore))
 	mux.Handle("POST /findings/{id}/reopen", editor(s.handleReopen))
@@ -230,6 +232,7 @@ func (s *server) handleAPIDocs(w http.ResponseWriter, r *http.Request) {
 		Scopes: []apidocs.Def{{Name: "read", What: p.T["api_scope_read"]}, {Name: scopeFindings, What: p.T["api_scope_findings"]}, {Name: scopeCollect, What: p.T["api_scope_collect"]}},
 		Examples: []apidocs.Example{
 			{Title: p.T["api_ex_list"], Code: "TOKEN=" + appName + "_…   # " + p.T["api_from_vault"] + "\nAPI=" + base + "/api/v1\ncurl -s -H \"Authorization: Bearer $TOKEN\" \"$API/findings?severity=critical&fixable=1\""},
+			{Title: p.T["api_ex_groups"], Code: "curl -s -H \"Authorization: Bearer $TOKEN\" \"$API/groups\""},
 			{Title: p.T["api_ex_rebuild"], Code: "curl -s -H \"Authorization: Bearer $TOKEN\" \"$API/images?list=rebuild\""}}}
 	ap, err := apidocs.New(w, r, s.auth, &auth.WebTokens{Tokens: s.tokens}, openapiDoc, o)
 	if err != nil {

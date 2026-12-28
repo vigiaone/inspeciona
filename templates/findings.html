@@ -6,6 +6,7 @@
 </section>
 {{with .Data}}
 <form method="get" action="/findings" class="filters">
+  {{if .Filter.Resource}}<input type="hidden" name="resource" value="{{.Filter.Resource}}">{{end}}{{if .Filter.Ident}}<input type="hidden" name="ident" value="{{.Filter.Ident}}">{{end}}
   <label>{{$.T.f_cluster}} <select name="cluster"><option value="">{{$.T.all}}</option>{{range .Clusters}}<option value="{{.Name}}"{{if eq .Name $.Data.Filter.Cluster}} selected{{end}}>{{.Name}}</option>{{end}}</select></label>
   <label>{{$.T.f_kind}} <select name="kind"><option value="">{{$.T.all}}</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Data.Filter.Kind}} selected{{end}}>{{index $.T (print "kind_" .)}}</option>{{end}}</select></label>
   <label>{{$.T.f_severity}} <select name="severity"><option value="">{{$.T.all}}</option>{{range .Severities}}<option value="{{.}}"{{if eq . $.Data.Filter.Severity}} selected{{end}}>{{index $.T (print "sev_" .)}}</option>{{end}}</select></label>
@@ -16,6 +17,7 @@
   <button class="secondary">{{$.T.filter}}</button>
 </form>
 {{if .Done}}<p role="status"><span class="pill ok">{{index $.T .Done}}</span></p>{{end}}
+{{if or .Filter.Resource .Filter.Ident}}<p class="small brk">{{$.T.only_in}} <span class="mono">{{.Filter.Ident}}{{if and .Filter.Resource .Filter.Ident}} · {{end}}{{.Filter.Resource}}</span> · <a href="/findings?cluster={{.Filter.Cluster}}">{{$.T.see_all}}</a></p>{{end}}
 {{if or .Filter.OpenedIn .Filter.GoneIn}}<p class="small">{{if .Filter.OpenedIn}}{{$.T.only_opened}}{{else}}{{$.T.only_gone}}{{end}}</p>{{end}}
 <div class="cat"><h2>{{$.T.findings_title}} · {{.Total}}</h2><div class="rule"></div></div>
 <div class="card">

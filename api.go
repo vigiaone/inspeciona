@@ -43,6 +43,8 @@ func (s *server) apiRoutes(mux *http.ServeMux) *api.Router {
 	r := api.NewRouter(mux, read) // unknown /api/v1 paths: JSON 404, still behind the guard
 	r.Handle("GET /health", read(http.HandlerFunc(s.apiHealth)))
 	r.Handle("GET /summary", read(http.HandlerFunc(s.apiSummary)))
+	r.Handle("GET /groups", read(http.HandlerFunc(s.apiGroups)))
+	r.Handle("GET /problems", read(http.HandlerFunc(s.apiProblems)))
 	r.Handle("GET /findings", read(http.HandlerFunc(s.apiFindings)))
 	r.Handle("GET /images", read(http.HandlerFunc(s.apiImages)))
 	r.Handle("GET /benchmarks", read(http.HandlerFunc(s.apiBenchmarks)))

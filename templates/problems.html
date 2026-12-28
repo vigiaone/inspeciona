@@ -1,0 +1,30 @@
+{{template "head" .}}
+{{with .Data}}
+<section class="hero">
+  <p class="kicker"><a href="/groups?cluster={{.Filter.Cluster}}">{{$.T.nav_groups}}</a></p>
+  <h1 class="brk">{{if .Filter.Resource}}{{.Filter.Resource}}{{else if .System}}{{.System}}{{else}}{{$.T.problems_title}}{{end}}</h1>
+  <p class="lede">{{if .System}}{{$.T.problems_system}}{{else if eq .Filter.Kind "SECRET"}}{{$.T.problems_secret}}{{else}}{{$.T.problems_lede}}{{end}}</p>
+</section>
+<form method="get" action="/problems" class="filters">
+  <input type="hidden" name="cluster" value="{{.Filter.Cluster}}"><input type="hidden" name="kind" value="{{.Filter.Kind}}"><input type="hidden" name="resource" value="{{.Filter.Resource}}"><input type="hidden" name="system" value="{{.System}}">
+  {{if eq .Filter.Kind "VULN"}}<label><input type="checkbox" name="fixable" value="1"{{if .Filter.Fixable}} checked{{end}}> {{$.T.f_fixable}}</label>
+  <button class="secondary">{{$.T.filter}}</button>{{end}}
+</form>
+<div class="cat"><h2>{{$.T.col_problems}} · {{.Total}}</h2><div class="rule"></div></div>
+<div class="card">
+  {{if .Problems}}
+  <table>
+    <thead><tr><th>{{$.T.f_severity}}</th><th>{{$.T.col_what}}</th><th>{{if eq .Filter.Kind "SECRET"}}{{$.T.col_files}}{{else}}{{$.T.col_packages}}{{end}}</th>{{if not .Filter.Resource}}<th>{{$.T.col_images}}</th>{{end}}<th>{{$.T.w_alerts}}</th></tr></thead>
+    <tbody>{{range .Problems}}
+      <tr><td><span class="pill {{sev .Severity}}">{{index $.T (print "sev_" .Severity)}}</span></td>
+      <td class="small brk wide">{{if .URL}}<a class="mono" href="{{.URL}}" rel="noopener noreferrer">{{.Ident}}</a>{{else}}<span class="mono">{{.Ident}}</span>{{end}}{{if .Title}}<br>{{.Title}}{{end}}</td>
+      <td class="mono small brk wide">{{range $i, $v := .Packages}}{{if lt $i 3}}{{if $i}}, {{end}}{{$v}}{{end}}{{end}}{{if gt (len .Packages) 3}} {{$.T.and_more}} ({{len .Packages}}){{end}}{{range $i, $v := .Fixes}}{{if lt $i 2}}<br>→ {{$v}}{{end}}{{end}}</td>
+      {{if not $.Data.Filter.Resource}}<td class="mono small brk wide">{{range $i, $v := .Resources}}{{if lt $i 4}}{{$v}}<br>{{end}}{{end}}{{if gt (len .Resources) 4}}{{$.T.and_more}} ({{len .Resources}}){{end}}</td>{{end}}
+      <td class="small when"><a href="/findings?cluster={{$.Data.Filter.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Ident}}&amp;resource={{$.Data.Filter.Resource}}">{{.Findings}}</a></td></tr>
+    {{end}}</tbody>
+  </table>
+  {{else}}<p>{{$.T.findings_empty}}</p>{{end}}
+</div>
+{{if or .Pager.Prev .Pager.Next}}<p>{{if .Pager.Prev}}<a class="btn secondary" href="/problems?{{.Pager.Prev}}">{{$.T.prev}}</a>{{end}} {{if .Pager.Next}}<a class="btn secondary" href="/problems?{{.Pager.Next}}">{{$.T.next}}</a>{{end}}</p>{{end}}
+{{end}}
+{{template "foot" .}}

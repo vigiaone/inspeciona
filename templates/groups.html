@@ -1,0 +1,56 @@
+{{template "head" .}}
+<section class="hero">
+  <p class="kicker">{{.T.kicker}}</p>
+  <h1>{{.T.groups_title}}</h1>
+  <p class="lede">{{.T.groups_lede}}</p>
+</section>
+{{with .Data}}
+<form method="get" action="/groups" class="filters">
+  {{if gt (len .Clusters) 1}}{{template "clustersel" $}}{{end}}
+  <label>{{$.T.f_kind}} <select name="kind"><option value="">{{$.T.all}}</option>{{range .Kinds}}<option value="{{.}}"{{if eq . $.Data.Kind}} selected{{end}}>{{index $.T (print "kind_" .)}}</option>{{end}}</select></label>
+  <button class="secondary">{{$.T.filter}}</button>
+</form>
+{{if .Total}}<p><strong>{{.Total}}</strong> {{$.T.groups_count}} <a href="/findings?cluster={{.Cluster}}&amp;kind={{.Kind}}">{{.Findings}} {{$.T.w_alerts}}</a>.</p>{{else}}<div class="card"><p>{{$.T.groups_empty}}</p></div>{{end}}
+{{if .Systems}}
+<div class="cat"><h2>{{$.T.systems_title}} · {{len .Systems}}</h2><div class="rule"></div></div>
+<p class="small">{{$.T.systems_lede}}</p>
+<div class="card">
+  <table>
+    <thead><tr><th>{{$.T.col_system}}</th><th>{{$.T.col_images}}</th><th>{{$.T.col_problems}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th><th>{{$.T.col_fixable}}</th><th>{{$.T.w_alerts}}</th></tr></thead>
+    <tbody>{{range .Systems}}
+      <tr><td class="small brk wide"><a class="mono" href="/problems?cluster={{.Cluster}}&amp;system={{.Name}}">{{.Name}}</a>{{if gt (len $.Data.Clusters) 1}} · {{.Cluster}}{{end}}{{if or (gt (len .Versions) 1) (ne (index .Versions 0) .Name)}}<br>{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{$v}}{{end}}{{end}}</td>
+      <td>{{.Resources}}</td><td><strong>{{.Problems}}</strong></td><td>{{if .Critical}}<span class="pill danger">{{.Critical}}</span>{{else}}0{{end}}</td><td>{{.High}}</td><td>{{.Fixable}}</td><td>{{.Findings}}</td></tr>
+    {{end}}</tbody>
+  </table>
+</div>
+{{end}}
+{{range .Sections}}{{$kind := .Kind}}
+<div class="cat"><h2>{{index $.T (print "group_" .Kind)}} · {{.Total}}</h2><div class="rule"></div></div>
+<div class="card">
+  <table>
+    {{if or (eq .Kind "VULN") (eq .Kind "SECRET")}}
+    <thead><tr><th>{{$.T.col_image}}</th><th>{{$.T.col_problems}}</th><th>{{$.T.sev_critical}}</th><th>{{$.T.sev_high}}</th>{{if eq .Kind "VULN"}}<th>{{$.T.col_fixable}}</th>{{end}}<th>{{$.T.w_alerts}}</th><th>{{$.T.col_do}}</th></tr></thead>
+    <tbody>{{range .Groups}}
+      <tr><td class="small brk wide"><a class="mono" href="/problems?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;resource={{.Name}}">{{.Name}}</a>{{if gt (len $.Data.Clusters) 1}} · {{.Cluster}}{{end}}<br>{{range $i, $v := .Versions}}{{if $i}}, {{end}}{{$v}}{{end}}{{if .Workloads}}{{if .Versions}} · {{end}}{{$.T.used_by}} <span class="mono">{{index .Workloads 0}}</span>{{if gt (len .Workloads) 1}} {{$.T.and_more}} ({{len .Workloads}}){{end}}{{end}}</td>
+      <td><strong>{{.Problems}}</strong></td><td>{{if .Critical}}<span class="pill danger">{{.Critical}}</span>{{else}}0{{end}}</td><td>{{.High}}</td>{{if eq $kind "VULN"}}<td>{{.Fixable}}</td>{{end}}<td>{{.Findings}}</td><td class="small">{{index $.T .Action}}</td></tr>
+    {{end}}</tbody>
+    {{else}}
+    <thead><tr><th>{{$.T.f_severity}}</th><th>{{$.T.col_rule}}</th><th>{{$.T.col_resources}}</th>{{if $.Editor}}<th><span class="sr">{{$.T.col_actions}}</span></th>{{end}}</tr></thead>
+    <tbody>{{range .Groups}}
+      <tr><td><span class="pill {{sev .Severity}}">{{index $.T (print "sev_" .Severity)}}</span></td>
+      <td class="small brk wide"><a class="mono" href="/findings?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Name}}">{{.Name}}</a>{{if gt (len $.Data.Clusters) 1}} · {{.Cluster}}{{end}}{{if .Title}}<br>{{.Title}}{{end}}</td>
+      <td><strong>{{.Resources}}</strong></td>
+      {{if $.Editor}}<td class="small"><a href="/exceptions?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Name}}">{{$.T.except}}</a></td>{{end}}</tr>
+    {{end}}</tbody>
+    {{end}}
+  </table>
+</div>
+{{if gt .Total (len .Groups)}}{{if not $.Data.Kind}}<p><a class="btn secondary" href="/groups?cluster={{$.Data.Cluster}}&amp;kind={{.Kind}}">{{$.T.see_all}} ({{.Total}})</a></p>{{end}}{{end}}
+{{end}}
+{{if or .Pager.Prev .Pager.Next}}<p>{{if .Pager.Prev}}<a class="btn secondary" href="/groups?{{.Pager.Prev}}">{{$.T.prev}}</a>{{end}} {{if .Pager.Next}}<a class="btn secondary" href="/groups?{{.Pager.Next}}">{{$.T.next}}</a>{{end}}</p>{{end}}
+<dl class="legend">
+  <div><dt>{{$.T.col_problems}}</dt><dd>{{$.T.legend_problems}}</dd></div>
+  <div><dt>{{$.T.w_alerts}}</dt><dd>{{$.T.legend_alerts}}</dd></div>
+</dl>
+{{end}}
+{{template "foot" .}}

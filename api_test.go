@@ -42,7 +42,7 @@ func TestAPIReads(t *testing.T) {
 	f := newFixture(t, testClusters, "editor")
 	seedCluster(t, f)
 	reader := f.token(t)
-	for path, name := range map[string]string{"findings": "findings", "images": "images", "benchmarks": "benchmarks", "collections": "collections", "exceptions": "exceptions"} {
+	for path, name := range map[string]string{"groups": "groups", "problems": "problems", "findings": "findings", "images": "images", "benchmarks": "benchmarks", "collections": "collections", "exceptions": "exceptions"} {
 		if res, _ := f.api("GET", "/api/v1/"+path, "", ""); res.StatusCode != 401 {
 			t.Errorf("%s without a token: %d", path, res.StatusCode)
 		}
@@ -57,7 +57,7 @@ func TestAPIReads(t *testing.T) {
 			t.Errorf("%s limit 500: %d", path, res.StatusCode)
 		}
 	}
-	for _, q := range []string{"findings?state=x", "findings?kind=x", "findings?severity=x", "findings?cluster=x", "images?list=x", "collections?cluster=x", "nope"} {
+	for _, q := range []string{"findings?state=x", "findings?kind=x", "findings?severity=x", "findings?cluster=x", "groups?kind=x", "groups?list=x", "groups?cluster=x", "problems?kind=x", "problems?severity=x", "images?list=x", "collections?cluster=x", "nope"} {
 		if res, _ := f.api("GET", "/api/v1/"+q, reader, ""); res.StatusCode != 400 && res.StatusCode != 404 {
 			t.Errorf("%s: %d", q, res.StatusCode)
 		}

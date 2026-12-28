@@ -78,6 +78,7 @@ type clusterView struct {
 	Last     collection
 	Late     bool // nothing for stale_hours
 	Count    clusterCount
+	Groups   groupCount // what there is to solve
 	Rebuild  int
 	Appeared []change
 	Resolved []change
@@ -106,9 +107,14 @@ func (s *server) clusterViews(ctx context.Context) ([]clusterView, []string, err
 		return nil, nil, err
 	}
 	set := s.settings()
+	solve, _, err := s.st.groups(ctx, "", "", set.own)
+	if err != nil {
+		return nil, nil, err
+	}
+	groups := countGroups(solve)
 	views, others := []clusterView{}, []string{}
 	for _, cc := range set.clusters {
-		v := clusterView{clusterConfig: cc, Last: last[cc.Name], Count: clusterCount{BySeverity: map[string]int{}, ByKind: map[string]map[string]int{}}}
+		v := clusterView{clusterConfig: cc, Last: last[cc.Name], Groups: groups[cc.Name], Count: clusterCount{BySeverity: map[string]int{}, ByKind: map[string]map[string]int{}}}
 		if c := cs[cc.Name]; c != nil {
 			v.Count = *c
 		}
@@ -230,6 +236,12 @@ func (s *server) handleFindings(w http.ResponseWriter, r *http.Request) {
 	if len(ff.Query) > maxQuery {
 		ff.Query = ""
 	}
+	if v := q.Get("resource"); len(v) <= wire.MaxName {
+		ff.Resource = v
+	}
+	if v := q.Get("ident"); len(v) <= wire.MaxName {
+		ff.Ident = v
+	}
 	page := pageParam(r)
 	fs, total, err := s.st.findings(r.Context(), ff, pageRows, (page-1)*pageRows)
 	if err != nil {
@@ -238,7 +250,7 @@ func (s *server) handleFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	link := func(n int) string {
 		v := url.Values{"state": {ff.State}, "page": {strconv.Itoa(n)}}
-		for k, x := range map[string]string{"cluster": ff.Cluster, "kind": ff.Kind, "severity": ff.Severity, "q": ff.Query} {
+		for k, x := range map[string]string{"cluster": ff.Cluster, "kind": ff.Kind, "severity": ff.Severity, "q": ff.Query, "resource": ff.Resource, "ident": ff.Ident} {
 			if x != "" {
 				v.Set(k, x)
 			}
@@ -272,7 +284,7 @@ func rowID(r *http.Request) int64 { return number(r.PathValue("id")) }
 func back(r *http.Request, done string) string {
 	v, _ := url.ParseQuery(r.PostFormValue("back"))
 	keep := url.Values{}
-	for _, k := range []string{"cluster", "state", "kind", "severity", "q", "new", "fixable", "opened_in", "gone_in", "page"} {
+	for _, k := range []string{"cluster", "state", "kind", "severity", "q", "resource", "ident", "new", "fixable", "opened_in", "gone_in", "page"} {
 		if x := v.Get(k); x != "" {
 			keep.Set(k, x)
 		}
@@ -453,7 +465,16 @@ type exceptionsData struct {
 }
 
 func (s *server) handleExceptions(w http.ResponseWriter, r *http.Request) {
-	s.renderExceptions(w, r, http.StatusOK, exceptionsData{})
+	// a group's link fills the form in; nothing is kept until a person gives the reason and sends it
+	q := r.URL.Query()
+	f := exception{Cluster: s.clusterParam(r), Kind: q.Get("kind"), Resource: q.Get("resource"), Ident: q.Get("ident")}
+	if !slices.Contains(wire.Kinds, f.Kind) {
+		f.Kind = ""
+	}
+	if max(len(f.Resource), len(f.Ident)) > wire.MaxName {
+		f.Resource, f.Ident = "", ""
+	}
+	s.renderExceptions(w, r, http.StatusOK, exceptionsData{Form: f})
 }
 
 func (s *server) renderExceptions(w http.ResponseWriter, r *http.Request, status int, d exceptionsData) {

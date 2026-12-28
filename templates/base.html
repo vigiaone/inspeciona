@@ -25,6 +25,7 @@
 </header>
 {{if .Account}}<nav class="sections" aria-label="{{.T.nav_sections}}">
   <a class="toggle" href="/"{{if eq .Nav "summary"}} aria-current="page"{{end}}>{{.T.nav_summary}}</a>
+  <a class="toggle" href="/groups"{{if eq .Nav "groups"}} aria-current="page"{{end}}>{{.T.nav_groups}}</a>
   <a class="toggle" href="/findings"{{if eq .Nav "findings"}} aria-current="page"{{end}}>{{.T.nav_findings}}</a>
   <a class="toggle" href="/images"{{if eq .Nav "images"}} aria-current="page"{{end}}>{{.T.nav_images}}</a>
   <a class="toggle" href="/rebuild"{{if eq .Nav "rebuild"}} aria-current="page"{{end}}>{{.T.nav_rebuild}}</a>

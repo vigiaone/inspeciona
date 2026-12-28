@@ -102,6 +102,8 @@ type findingFilter struct {
 	State    string // one of findingStates; "" = open
 	Kind     string
 	Severity string
+	Resource string // exactly this image or resource
+	Ident    string // exactly this CVE or check
 	Query    string // part of the resource, the CVE or check, or the package
 	New      bool   // only what was news (not baseline)
 	Fixable  bool   // only with a version that fixes it
@@ -134,6 +136,12 @@ func (ff findingFilter) where() (string, []any) {
 	}
 	if ff.Severity != "" {
 		add(`f.severity = ?`, ff.Severity)
+	}
+	if ff.Resource != "" {
+		add(`f.resource = ?`, ff.Resource)
+	}
+	if ff.Ident != "" {
+		add(`f.ident = ?`, ff.Ident)
 	}
 	if ff.Query != "" {
 		like := "%" + strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`).Replace(strings.ToLower(ff.Query)) + "%"

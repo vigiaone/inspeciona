@@ -3,6 +3,23 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.7.0 — 2026-12-28
+
+### Added
+- **What to solve** (`/groups`): the alerts gathered by what is done about them, one line per image or per
+  rule, worst first, with what to do. The same CVE in ten packages counts once. On a real cluster 5,568
+  alerts became 188 lines.
+- **Shared systems**: the system packages that repeat in two or more images, by system ("debian 13"),
+  with the CVEs they have in common.
+- Inside an image or a system (`/problems`), one line per CVE with its packages and images.
+- A rule's line opens the exception form filled in, for what is expected in the whole cluster.
+- API: `GET /groups`, `GET /problems`, the exact filters `resource` and `ident` in `GET /findings`, and
+  `groups` in `GET /summary`.
+
+### Changed
+- The summary counts what there is to solve, and how much of it is critical, instead of every alert. What
+  is stored, the history and the exceptions are the same.
+
 ## 0.6.2 — 2026-12-27
 
 ### Changed

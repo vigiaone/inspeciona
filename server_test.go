@@ -16,7 +16,7 @@ import (
 var publicPaths = []string{"/", "/release-notes", "/release-notes.json", "/healthz", "/assets/style.css", "/nope", "/login", "/api-docs", "/api/v1/nope"}
 
 // signedIn are the pages behind sign-in.
-var signedIn = []string{"/", "/findings", "/images", "/rebuild", "/benchmarks", "/collections", "/exceptions", "/account", "/api-docs"}
+var signedIn = []string{"/", "/groups", "/problems", "/findings", "/images", "/rebuild", "/benchmarks", "/collections", "/exceptions", "/account", "/api-docs"}
 
 // Every response carries the security headers, errors, assets, sign-in and the API included.
 func TestSecurityHeadersEverywhere(t *testing.T) {
@@ -96,7 +96,7 @@ func TestPages(t *testing.T) {
 		t.Fatalf("404 page: %d", res.StatusCode)
 	}
 	// behind sign-in: signed out, the pages send to /login
-	for _, p := range []string{"/findings", "/images", "/rebuild", "/benchmarks", "/collections", "/exceptions"} {
+	for _, p := range []string{"/groups", "/problems", "/findings", "/images", "/rebuild", "/benchmarks", "/collections", "/exceptions"} {
 		if res, _ := f.get(f.anon, p); res.StatusCode != http.StatusSeeOther && res.StatusCode != http.StatusFound {
 			t.Errorf("%s signed out: %d", p, res.StatusCode)
 		}

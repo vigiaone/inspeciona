@@ -68,9 +68,17 @@ func apiChanges(cs []change) []apiChange {
 	return out
 }
 
+// apiGroupCount is how many things there are to solve (GET /groups).
+type apiGroupCount struct {
+	Total    int            `json:"total"`
+	Critical int            `json:"critical"`
+	ByKind   map[string]int `json:"by_kind"`
+}
+
 type apiCluster struct {
 	Name       string                    `json:"name"`
 	Last       *apiCollection            `json:"last_collection"`
+	Groups     apiGroupCount             `json:"groups"`
 	Open       int                       `json:"open"`
 	New        int                       `json:"new"`
 	BySeverity map[string]int            `json:"by_severity"`
@@ -89,8 +97,11 @@ func (s *server) apiSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	out := []apiCluster{}
 	for _, v := range vs {
-		c := apiCluster{Name: v.Name, Open: v.Count.Open, New: v.Count.New, BySeverity: v.Count.BySeverity, ByKind: v.Count.ByKind,
+		c := apiCluster{Name: v.Name, Groups: apiGroupCount(v.Groups), Open: v.Count.Open, New: v.Count.New, BySeverity: v.Count.BySeverity, ByKind: v.Count.ByKind,
 			Rebuild: v.Rebuild, Appeared: apiChanges(v.Appeared), Resolved: apiChanges(v.Resolved)}
+		if c.Groups.ByKind == nil {
+			c.Groups.ByKind = map[string]int{}
+		}
 		if v.Last.ID != 0 {
 			l := apiCollectionOf(v.Last)
 			c.Last = &l
@@ -155,6 +166,7 @@ func (s *server) apiFindings(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	ff := findingFilter{Cluster: cl, State: q.Get("state"), Kind: q.Get("kind"), Severity: q.Get("severity"), Query: q.Get("q"),
+		Resource: q.Get("resource"), Ident: q.Get("ident"),
 		New: q.Get("new") == "1", Fixable: q.Get("fixable") == "1", OpenedIn: number(q.Get("opened_in")), GoneIn: number(q.Get("gone_in"))}
 	switch {
 	case ff.State != "" && !slices.Contains(findingStates, ff.State):
@@ -165,6 +177,9 @@ func (s *server) apiFindings(w http.ResponseWriter, r *http.Request) {
 		return
 	case ff.Severity != "" && !slices.Contains(wire.Severities, ff.Severity):
 		badParam(w, "no such severity")
+		return
+	case max(len(ff.Resource), len(ff.Ident)) > wire.MaxName:
+		badParam(w, "resource or ident is too long")
 		return
 	case len(ff.Query) > maxQuery:
 		badParam(w, "q is too long")
