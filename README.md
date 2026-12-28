@@ -312,6 +312,17 @@ collection opens and resolves, the collector against a fake API server, and acco
 
 The image is distroless, runs as nonroot with a read-only filesystem and no capabilities.
 
+**What is inside: the SBOM.** Each image carries the list of the packages and Go modules in it (SPDX), one per
+platform, attached in the registry. To read it without pulling the image:
+
+```sh
+docker buildx imagetools inspect registry.gutocarvalho.net/images/inspeciona:latest \
+  --format '{{json (index .SBOM "linux/amd64").SPDX}}' > inspeciona.spdx.json
+```
+
+`trivy sbom inspeciona.spdx.json` lists the vulnerabilities known today in the Go modules. For the packages of the base
+image too, scan the image itself: `trivy image registry.gutocarvalho.net/images/inspeciona:latest`.
+
 Report a vulnerability to contato@gutocarvalho.net, not in a public issue.
 
 ## Development
