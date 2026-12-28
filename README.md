@@ -96,6 +96,9 @@ Built for linux/amd64 and linux/arm64. All tags: [inspeciona](https://gitlab.gut
 
 ## Install
 
+> **Want the whole stack?** [instala](https://gitlab.gutocarvalho.net/open/vigia/instala) puts the central panel, the sign-in and the four main
+> modules on one machine with a few commands; it doesn't include inspeciona yet, which you add from here.
+
 inspeciona is made and tested for containers: Docker Compose, described here, or
 [Kubernetes](#on-kubernetes). Running it outside one is not recommended.
 
