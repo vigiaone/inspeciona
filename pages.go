@@ -471,8 +471,9 @@ func (s *server) handleExceptions(w http.ResponseWriter, r *http.Request) {
 	if !slices.Contains(wire.Kinds, f.Kind) {
 		f.Kind = ""
 	}
-	if max(len(f.Resource), len(f.Ident)) > wire.MaxName {
-		f.Resource, f.Ident = "", ""
+	// a cluster that is not in the file must not become "every cluster"
+	if max(len(f.Resource), len(f.Ident)) > wire.MaxName || q.Get("cluster") != f.Cluster {
+		f = exception{}
 	}
 	s.renderExceptions(w, r, http.StatusOK, exceptionsData{Form: f})
 }

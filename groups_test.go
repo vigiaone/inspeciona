@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"gitlab.gutocarvalho.net/open/vigia/inspeciona/internal/wire"
 )
@@ -143,5 +144,63 @@ func TestGroupPages(t *testing.T) {
 		if res, body := f.api("GET", "/api/v1/"+path, reader, ""); res.StatusCode != 200 || !strings.Contains(body, want) {
 			t.Errorf("%s: %d misses %s\n%.600s", path, res.StatusCode, want, body)
 		}
+	}
+}
+
+// TestGroupsRetiredCluster: a rule of a cluster that left the file never opens an exception form
+// for every cluster.
+func TestGroupsRetiredCluster(t *testing.T) {
+	f := newFixture(t, testClusters, "editor")
+	f.store(t, shared(), nil)
+	if _, err := f.st.db.ExecContext(t.Context(), `UPDATE findings SET cluster = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, body := f.get(f.client, "/groups"); !strings.Contains(body, "KSV001") || strings.Contains(body, "/exceptions?cluster=old") {
+		t.Error("the retired cluster's rule links to an exception")
+	}
+	if _, body := f.get(f.client, "/exceptions?cluster=old&kind=CONFIG&ident=KSV001"); strings.Contains(body, "KSV001") {
+		t.Error("the form was filled in for every cluster")
+	}
+}
+
+// TestGroupsLarge: many packages of one CVE, in images with many tags, stay quick, and the API's
+// lists stay short.
+func TestGroupsLarge(t *testing.T) {
+	f := newFixture(t, testClusters, "editor")
+	tx, err := f.st.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	at := dbTime(f.s.now())
+	for i := range 20000 {
+		if _, err := tx.ExecContext(t.Context(), f.st.q(`INSERT INTO findings (cluster, key, kind, severity, resource, ident, package, os_package, first_seen, last_seen, opened_in) VALUES ('gcn', ?, 'VULN', 'high', ?, 'CVE-2026-1', ?, 1, ?, ?, 1)`),
+			itoa(int64(i)), "img"+itoa(int64(i%2)), "p"+itoa(int64(i)), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 2000 {
+		if _, err := tx.ExecContext(t.Context(), f.st.q(`INSERT INTO images (cluster, repo, tag, os, workloads, first_seen, last_seen) VALUES ('gcn', ?, ?, ?, ?, ?, ?)`),
+			"img"+itoa(int64(i%2)), itoa(int64(i)), "debian 13."+itoa(int64(i)), "ns/Deployment/w"+itoa(int64(i)), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	solve, systems, err := f.st.groups(t.Context(), "", "", nil)
+	if err != nil || len(solve) != 2 || len(systems) != 1 || systems[0].Findings != 20000 || len(systems[0].Versions) != 2000 {
+		t.Fatalf("%d groups, %d systems, %v", len(solve), len(systems), err)
+	}
+	ps, err := f.st.problems(t.Context(), findingFilter{}, "debian 13")
+	if err != nil || len(ps) != 1 || len(ps[0].Packages) != 20000 {
+		t.Fatalf("%d problems, %v", len(ps), err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("gathering took %s", d)
+	}
+	if _, body := f.api("GET", "/api/v1/problems", f.token(t), ""); !strings.Contains(body, `"packages_total": 20000`) || strings.Count(body, `"p1`) > maxNames {
+		t.Errorf("the packages were not cut: %d bytes", len(body))
 	}
 }

@@ -12,7 +12,13 @@ import (
 
 // What to solve (/groups) and what is inside one group (/problems), on the pages and in the API.
 
-const topGroups = 10 // of each kind, when the page shows every kind
+const (
+	topGroups = 10  // of each kind, when the page shows every kind
+	maxNames  = 100 // names in one list of an API entry; the *_total beside it counts them all
+)
+
+// names is the start of a list, never null.
+func names(all []string) []string { return append([]string{}, all[:min(maxNames, len(all))]...) }
 
 // groupSection is one kind's groups on the page.
 type groupSection struct {
@@ -32,6 +38,10 @@ type groupsData struct {
 	Sections []groupSection
 	Pager    pager
 }
+
+// Known: a cluster of the config file. The pages of one that left it can't name it, so its rules
+// have no link to an exception, which would be for every cluster.
+func (d groupsData) Known(cluster string) bool { return hasCluster(d.Clusters, cluster) }
 
 func (s *server) handleGroups(w http.ResponseWriter, r *http.Request) {
 	p := s.newPage(w, r)
@@ -134,6 +144,7 @@ type apiGroup struct {
 	Findings  int      `json:"findings"`
 	Resources int      `json:"resources"`
 	Workloads []string `json:"workloads"`
+	Uses      int      `json:"workloads_total"`
 	Systems   []string `json:"systems"`
 	Own       bool     `json:"own"`
 }
@@ -172,7 +183,7 @@ func (s *server) apiGroups(w http.ResponseWriter, r *http.Request) {
 			by = "image"
 		}
 		out = append(out, apiGroup{g.Cluster, by, g.Kind, g.Name, g.Title, g.Severity, g.Problems, g.Critical, g.High, g.Fixable, g.Findings, g.Resources,
-			append([]string{}, g.Workloads...), append([]string{}, g.Versions...), g.Own})
+			names(g.Workloads), len(g.Workloads), names(g.Versions), g.Own})
 	}
 	api.JSON(w, http.StatusOK, struct {
 		Version string `json:"version"`
@@ -187,8 +198,10 @@ type apiProblem struct {
 	Severity  string   `json:"severity"`
 	Title     string   `json:"title"`
 	Packages  []string `json:"packages"`
+	PkgTotal  int      `json:"packages_total"`
 	Fixed     []string `json:"fixed"`
 	Resources []string `json:"resources"`
+	ResTotal  int      `json:"resources_total"`
 	Findings  int      `json:"findings"`
 }
 
@@ -220,7 +233,7 @@ func (s *server) apiProblems(w http.ResponseWriter, r *http.Request) {
 	page, l := api.Window(ps, pg)
 	out := []apiProblem{}
 	for _, p := range page {
-		out = append(out, apiProblem{p.Kind, p.Ident, p.Severity, p.Title, append([]string{}, p.Packages...), append([]string{}, p.Fixes...), p.Resources, p.Findings})
+		out = append(out, apiProblem{p.Kind, p.Ident, p.Severity, p.Title, names(p.Packages), len(p.Packages), names(p.Fixes), names(p.Resources), len(p.Resources), p.Findings})
 	}
 	api.JSON(w, http.StatusOK, struct {
 		Version string `json:"version"`

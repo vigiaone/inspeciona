@@ -40,7 +40,7 @@
       <tr><td><span class="pill {{sev .Severity}}">{{index $.T (print "sev_" .Severity)}}</span></td>
       <td class="small brk wide"><a class="mono" href="/findings?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Name}}">{{.Name}}</a>{{if gt (len $.Data.Clusters) 1}} · {{.Cluster}}{{end}}{{if .Title}}<br>{{.Title}}{{end}}</td>
       <td><strong>{{.Resources}}</strong></td>
-      {{if $.Editor}}<td class="small"><a href="/exceptions?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Name}}">{{$.T.except}}</a></td>{{end}}</tr>
+      {{if $.Editor}}<td class="small">{{if $.Data.Known .Cluster}}<a href="/exceptions?cluster={{.Cluster}}&amp;kind={{.Kind}}&amp;ident={{.Name}}">{{$.T.except}}</a>{{end}}</td>{{end}}</tr>
     {{end}}</tbody>
     {{end}}
   </table>

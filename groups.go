@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 
@@ -100,7 +101,10 @@ func (s *store) openRows(ctx context.Context, ff findingFilter) ([]openRow, erro
 type imageKey struct{ cluster, repo string }
 
 // imageUse is what the images table knows of every tag in use of an image.
-type imageUse struct{ systems, workloads []string }
+type imageUse struct {
+	systems   map[string]set // the exact systems of its tags, by release
+	workloads set
+}
 
 func (s *store) imageUses(ctx context.Context) (map[imageKey]imageUse, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT cluster, repo, os, workloads FROM images WHERE gone_at IS NULL ORDER BY cluster, repo, tag`)
@@ -117,25 +121,35 @@ func (s *store) imageUses(ctx context.Context) (map[imageKey]imageUse, error) {
 		if err := rows.Scan(&k.cluster, &k.repo, &os, &where); err != nil {
 			return nil, err
 		}
-		u := out[k]
-		if os != "" {
-			u.systems = addNew(u.systems, os)
+		u, ok := out[k]
+		if !ok {
+			u = imageUse{map[string]set{}, set{}}
+			out[k] = u
 		}
-		u.workloads = addNew(u.workloads, lines(where)...)
-		out[k] = u
+		if os != "" {
+			rel := baseRelease(os)
+			if u.systems[rel] == nil {
+				u.systems[rel] = set{}
+			}
+			u.systems[rel].add(os)
+		}
+		u.workloads.add(lines(where)...)
 	}
 	return out, rows.Err()
 }
 
-// addNew appends the values that are not there yet.
-func addNew(to []string, vs ...string) []string {
+// set keeps different values; its cost does not grow with what it already holds.
+type set map[string]struct{}
+
+func (s set) add(vs ...string) {
 	for _, v := range vs {
-		if v != "" && !slices.Contains(to, v) {
-			to = append(to, v)
+		if v != "" {
+			s[v] = struct{}{}
 		}
 	}
-	return to
 }
+
+func (s set) sorted() []string { return slices.Sorted(maps.Keys(s)) }
 
 // majorOnly are the systems whose point releases replace one another: Debian 13.7 becomes 13.8 by
 // updating. In the others (Alpine 3.24, Ubuntu 24.04, SLES 15.7) the second number is a release of
@@ -156,14 +170,6 @@ func baseRelease(system string) string {
 	return f[0] + " " + strings.Join(v[:min(n, len(v))], ".")
 }
 
-func releasesOf(systems []string) []string {
-	out := []string{}
-	for _, s := range systems {
-		out = addNew(out, baseRelease(s))
-	}
-	return out
-}
-
 // severityOrder is worstFirst's: an unrated vulnerability is listed only for its high score.
 func severityOrder(s string) int {
 	if i := slices.Index([]string{"critical", "high", "unknown", "medium", "low"}, s); i >= 0 {
@@ -176,12 +182,15 @@ func severityOrder(s string) int {
 type gathering struct {
 	group
 	worst     map[string]string // a problem's worst severity
-	fixed     map[string]bool
-	resources map[string]bool
-	uses      map[string]bool
+	fixed     set
+	resources set
+	workloads set
+	versions  set
 }
 
-func (g *gathering) add(r openRow, u imageUse) {
+// add counts a finding. What is known of its image is merged once, not at each of its findings;
+// only names a release when the group is one.
+func (g *gathering) add(r openRow, u imageUse, only string) {
 	g.Findings++
 	if w, ok := g.worst[r.Ident]; !ok || severityOrder(r.Severity) < severityOrder(w) {
 		g.worst[r.Ident] = r.Severity
@@ -190,17 +199,17 @@ func (g *gathering) add(r openRow, u imageUse) {
 		g.Severity = r.Severity
 	}
 	if r.Fixed != "" {
-		g.fixed[r.Ident] = true
+		g.fixed.add(r.Ident)
 		g.osFixable = g.osFixable || r.OS
 	}
-	if g.resources[r.Resource] {
+	if _, ok := g.resources[r.Resource]; ok {
 		return
 	}
-	g.resources[r.Resource] = true
-	for _, w := range u.workloads {
-		if !g.uses[w] {
-			g.uses[w] = true
-			g.Workloads = append(g.Workloads, w)
+	g.resources.add(r.Resource)
+	maps.Copy(g.workloads, u.workloads)
+	for rel, exact := range u.systems {
+		if only == "" || rel == only {
+			maps.Copy(g.versions, exact)
 		}
 	}
 }
@@ -215,8 +224,7 @@ func (g *gathering) done() group {
 			g.High++
 		}
 	}
-	slices.Sort(g.Workloads)
-	slices.Sort(g.Versions)
+	g.Workloads, g.Versions = g.workloads.sorted(), g.versions.sorted()
 	return g.group
 }
 
@@ -237,36 +245,32 @@ func (s *store) groups(ctx context.Context, cluster, kind string, own []string) 
 	at := func(m map[key]*gathering, k key) *gathering {
 		g := m[k]
 		if g == nil {
-			g = &gathering{group: group{Cluster: k.cluster, Kind: k.kind, Name: k.name}, worst: map[string]string{}, fixed: map[string]bool{},
-				resources: map[string]bool{}, uses: map[string]bool{}}
+			g = &gathering{group: group{Cluster: k.cluster, Kind: k.kind, Name: k.name}, worst: map[string]string{}, fixed: set{},
+				resources: set{}, workloads: set{}, versions: set{}}
 			m[k] = g
 		}
 		return g
 	}
-	for _, r := range rows {
+	for i, r := range rows {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, nil, ctx.Err()
+		}
 		if !byImage(r.Kind) {
 			g := at(all, key{r.Cluster, r.Kind, r.Ident})
 			g.Title = cmp.Or(g.Title, r.Title)
-			g.add(r, imageUse{})
+			g.add(r, imageUse{}, "")
 			continue
 		}
 		u := uses[imageKey{r.Cluster, r.Resource}]
 		g := at(all, key{r.Cluster, r.Kind, r.Resource})
-		g.Versions = addNew(g.Versions, u.systems...)
 		g.Own = slices.ContainsFunc(own, func(p string) bool { return strings.HasPrefix(r.Resource, p) })
-		g.add(r, u)
+		g.add(r, u, "")
 		if r.Kind != wire.Vuln || !r.OS {
 			continue
 		}
 		// an image with tags on two releases counts in both: a finding does not say its tag
-		for _, sys := range releasesOf(u.systems) {
-			g := at(shared, key{r.Cluster, r.Kind, sys})
-			for _, v := range u.systems {
-				if baseRelease(v) == sys {
-					g.Versions = addNew(g.Versions, v)
-				}
-			}
-			g.add(r, u)
+		for rel := range u.systems {
+			at(shared, key{r.Cluster, r.Kind, rel}).add(r, u, rel)
 		}
 	}
 	solve, systems = []group{}, []group{}
@@ -327,30 +331,37 @@ func (s *store) problems(ctx context.Context, ff findingFilter, system string) (
 		}
 	}
 	type key struct{ kind, ident string }
-	by := map[key]*problem{}
-	for _, r := range rows {
-		if system != "" && (r.Kind != wire.Vuln || !r.OS || !slices.Contains(releasesOf(uses[imageKey{r.Cluster, r.Resource}].systems), system)) {
+	type gathered struct {
+		problem
+		packages, fixes, resources set
+	}
+	by := map[key]*gathered{}
+	for i, r := range rows {
+		if i%4096 == 0 && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if system != "" && (r.Kind != wire.Vuln || !r.OS || uses[imageKey{r.Cluster, r.Resource}].systems[system] == nil) {
 			continue
 		}
 		k := key{r.Kind, r.Ident}
 		p := by[k]
 		if p == nil {
-			p = &problem{Kind: r.Kind, Ident: r.Ident, Severity: r.Severity, Title: r.Title}
+			p = &gathered{problem{Kind: r.Kind, Ident: r.Ident, Severity: r.Severity, Title: r.Title}, set{}, set{}, set{}}
 			by[k] = p
 		}
 		if severityOrder(r.Severity) < severityOrder(p.Severity) {
 			p.Severity = r.Severity
 		}
 		p.Title = cmp.Or(p.Title, r.Title)
-		p.Packages, p.Fixes, p.Resources = addNew(p.Packages, r.Package), addNew(p.Fixes, r.Fixed), addNew(p.Resources, r.Resource)
+		p.packages.add(r.Package)
+		p.fixes.add(r.Fixed)
+		p.resources.add(r.Resource)
 		p.Findings++
 	}
 	out := []problem{}
 	for _, p := range by {
-		slices.Sort(p.Packages)
-		slices.Sort(p.Fixes)
-		slices.Sort(p.Resources)
-		out = append(out, *p)
+		p.Packages, p.Fixes, p.Resources = p.packages.sorted(), p.fixes.sorted(), p.resources.sorted()
+		out = append(out, p.problem)
 	}
 	slices.SortFunc(out, func(a, b problem) int {
 		return cmp.Or(severityOrder(a.Severity)-severityOrder(b.Severity), min(len(b.Fixes), 1)-min(len(a.Fixes), 1), len(b.Resources)-len(a.Resources),
