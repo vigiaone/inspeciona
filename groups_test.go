@@ -197,7 +197,7 @@ func TestGroupsLarge(t *testing.T) {
 	if err != nil || len(ps) != 1 || len(ps[0].Packages) != 20000 {
 		t.Fatalf("%d problems, %v", len(ps), err)
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > raceSlow*5*time.Second {
 		t.Errorf("gathering took %s", d)
 	}
 	if _, body := f.api("GET", "/api/v1/problems", f.token(t), ""); !strings.Contains(body, `"packages_total": 20000`) || strings.Count(body, `"p1`) > maxNames {
