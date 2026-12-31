@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"gitlab.gutocarvalho.net/open/base/goweb/auth"
 	"gitlab.gutocarvalho.net/open/base/goweb/auth/authdb"
 	"gitlab.gutocarvalho.net/open/base/goweb/confkit"
+	"gitlab.gutocarvalho.net/open/base/goweb/feedback"
 	"gitlab.gutocarvalho.net/open/base/goweb/metrics"
 	"gitlab.gutocarvalho.net/open/base/goweb/release"
 )
@@ -134,6 +136,8 @@ type fileConfig struct {
 	Collect collectConfig `yaml:"collect"`
 	// Metrics: the /metrics listener, opened by the panel only (goweb metrics, its decision 0018)
 	Metrics metrics.Config `yaml:"metrics"`
+	// Feedback: the links to report a problem or ask for a feature (goweb feedback, its decision 0029)
+	Feedback feedback.Config `yaml:"feedback"`
 	// Updates: the daily lookup of new versions, by the panel only (goweb release, its decision 0022)
 	Updates release.Config `yaml:"updates"`
 	// reportKeys (report.go): vigia_central, panel, instance. Remove this line with report.go.
@@ -219,6 +223,9 @@ func parseConfig(b []byte) (fileConfig, error) {
 		return c, fmt.Errorf("trusted_proxies: %w", err)
 	}
 	if err := c.Metrics.Check(); err != nil {
+		return c, err
+	}
+	if err := c.Feedback.Check(); err != nil {
 		return c, err
 	}
 	for _, check := range configChecks {
@@ -326,6 +333,7 @@ func restartOnly(now, next fileConfig) []string {
 	add(strings.Join(now.TrustedProxies, ",") != strings.Join(next.TrustedProxies, ","), "trusted_proxies")
 	add(fmt.Sprint(now.Auth) != fmt.Sprint(next.Auth), "auth")
 	add(now.Metrics != next.Metrics, "metrics")
+	add(!reflect.DeepEqual(now.Feedback, next.Feedback), "feedback")
 	add(now.Updates.On() != next.Updates.On(), "updates")
 	for _, f := range restartKeys {
 		out = append(out, f(now, next)...)

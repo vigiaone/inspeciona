@@ -3,6 +3,18 @@
 All notable changes to inspeciona. Versions follow [SemVer](https://semver.org/); images are
 published as `registry.gutocarvalho.net/images/inspeciona:<version>-<build>`.
 
+## 0.8.0 — 2026-12-30
+
+### Added
+- "Report a problem" in the header, and a block above the footer to report a problem or ask for a feature on
+  [Relata](https://relata.gutocarvalho.net), where an e-mail address is enough. The sign-in page has them too.
+  They are links with the app's name and version, and nothing is sent until a click. `feedback.show: false` takes them
+  off and `feedback.url` names another Relata.
+
+### Changed
+- The line of sections looks as in the central panel and stays in sight while the page scrolls. "Report a problem" is at its end.
+- goweb 0.56.0 and the family's ui 0.8.0.
+
 ## 0.7.0 — 2026-12-28
 
 ### Added
